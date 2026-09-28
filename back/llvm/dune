@@ -18,6 +18,8 @@
  (preprocess
   (pps ppx_inline_test_nobase))
  (instrumentation
+  (backend ppx_windtrap.coverage))
+ (instrumentation
   (backend bisect_ppx_ng)))
 
 (library
@@ -41,6 +43,8 @@
   (:standard -linkall))
  (preprocess
   (pps ppx_inline_test_nobase))
+ (instrumentation
+  (backend ppx_windtrap.coverage))
  (instrumentation
   (backend bisect_ppx_ng)))
 

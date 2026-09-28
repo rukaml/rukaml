@@ -172,33 +172,34 @@ let%expect_test "global constant shadowing" =
   run_single_test input;
   [%expect
     {|
-      anf stru:
-      let x =
-                  10
-                let f () =
-                  x
-                let x =
-                  20
-                let g () =
-                  x
+    anf stru:
+    let x =
+                10
+              let f () =
+                x
+              let x =
+                20
+              let g () =
+                x
 
-      mangled stru:
-      let x_id56 =
-                                     10
-                                   let f_id57 () =
-                                     x_id56
-                                   let x_id58 =
-                                     20
-                                   let g_id59 () =
-                                     x_id58
+    mangled stru:
+    let x_id56 =
+                                   10
+                                 let f_id57 () =
+                                   x_id56
+                                 let x_id58 =
+                                   20
+                                 let g_id59 () =
+                                   x_id58
 
-      mangled names:
-      {
-      	g ~> g_id59;
-      	f ~> f_id57;
-      	x ~> x_id56;
-      	x ~> x_id58;
-      } |}]
+    mangled names:
+    {
+    g ~> g_id59;
+    f ~> f_id57;
+    x ~> x_id56;
+    x ~> x_id58;
+    }
+    |}]
 ;;
 
 let%expect_test "let rec" =
@@ -239,9 +240,10 @@ let%expect_test "let rec" =
 
     mangled names:
     {
-    	fact ~> fact_id60;
-    	main ~> main_id62;
-    } |}]
+    fact ~> fact_id60;
+    main ~> main_id62;
+    }
+    |}]
 ;;
 
 let%expect_test "replacing built-in print with user-defined one" =
@@ -279,8 +281,9 @@ let%expect_test "replacing built-in print with user-defined one" =
 
     mangled names:
     {
-    	print ~> print_id68;
-    } |}]
+    print ~> print_id68;
+    }
+    |}]
 ;;
 
 let%expect_test "shadowing global function with local one" =
@@ -322,6 +325,7 @@ let%expect_test "shadowing global function with local one" =
 
     mangled names:
     {
-    	id ~> id_id72;
-    } |}]
+    id ~> id_id72;
+    }
+    |}]
 ;;

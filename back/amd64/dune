@@ -7,6 +7,8 @@
   (pps ppx_expect_nobase))
  (inline_tests)
  (instrumentation
+  (backend ppx_windtrap.coverage))
+ (instrumentation
   (backend bisect_ppx_ng)))
 
 (rule

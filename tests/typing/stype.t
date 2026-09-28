@@ -12,7 +12,7 @@
   let x: int box =
     Box 1
   $ run << EOF
-  > type ('a, 'b) result = 
+  > type ('a, 'b) result =
   >   | Ok of 'a
   >   | Error of 'b
   > 
@@ -28,7 +28,7 @@
     Error true
 
   $ run << EOF
-  > type 'a list = 
+  > type 'a list =
   >   | Cons of 'a * 'a list
   >   | Nil
   > 
@@ -366,5 +366,3 @@
                     | Some x :: xs -> (__lifted_let_1_aux xs) (x :: acc)
   let unwrap: '_4 option list -> '_4 list option =
     fun ls -> (__lifted_let_1_aux ls) []
-
-#

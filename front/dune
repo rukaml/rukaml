@@ -16,6 +16,8 @@
  (preprocess
   (pps ppx_deriving.show ppx_expect_nobase))
  (instrumentation
+  (backend ppx_windtrap.coverage))
+ (instrumentation
   (backend bisect_ppx_ng)))
 
 (library
