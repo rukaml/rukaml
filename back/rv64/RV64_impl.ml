@@ -184,6 +184,7 @@ module Addr_of_local = struct
   let store : (Ident.t, _) Hashtbl.t = Hashtbl.create 13
   let args : (Ident.t, Machine.reg) Hashtbl.t = Hashtbl.create 32
   let last_pos = ref 0
+  let current : Ident.t option ref = ref None
   let get_locals_count () = !last_pos
 
   let clear () =

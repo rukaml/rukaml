@@ -51,7 +51,8 @@ module Compiler = struct
     (* extracts value_bindings from other structure_items to perform cps conv on it *)
     let vbs =
       let aux = function
-        | Parsetree.Pstr_value vb -> Some vb
+        | Parsetree.Pstr_value (vb, []) -> Some vb
+        | Pstr_value _ -> failwiths "not implemented %s %d" __FILE__ __LINE__
         | _ -> None
       in
       Stdlib.List.filter_map aux stru
@@ -72,7 +73,7 @@ module Compiler = struct
       | [], [] -> List.rev acc
       | Pstr_type td :: rest, macps_vbs -> merge (Pstr_type td :: acc) (rest, macps_vbs)
       | Pstr_value _ :: rest, macps_vb :: macps_vbs ->
-        merge (Pstr_value macps_vb :: acc) (rest, macps_vbs)
+        merge (Pstr_value (macps_vb, []) :: acc) (rest, macps_vbs)
       | [], _ :: _ | Pstr_value _ :: _, [] -> assert false
     in
     let stru = merge [] (stru, vbs) in
@@ -91,11 +92,22 @@ module Compiler = struct
       in
       Base.List.fold ~f:(fun acc (_rec, lhs, _rhs) -> collect_from_patt acc lhs)
     in
+    let collect_globals_in_stru ~init =
+      List.fold_left
+        (fun acc -> function
+           | Parsetree.Pstr_value (vb1, vbs) -> collect_globals ~init:acc (vb1 :: vbs)
+           | Pstr_type _ -> acc)
+        init
+    in
     let f (globals, acc) = function
-      | Parsetree.Pstr_value vb ->
-        let stru = CConv.conv ~standart_globals:globals vb in
+      | Parsetree.Pstr_value (vb, []) ->
+        let stru = CConv.value_binding ~standart_globals:globals vb in
         let globals = collect_globals ~init:globals stru in
-        globals, List.append acc (List.map (fun vb -> Parsetree.Pstr_value vb) stru)
+        globals, List.append acc (List.map (fun vb -> Parsetree.Pstr_value (vb, [])) stru)
+      | Pstr_value (vb1, vbs) ->
+        let stru = CConv.value_bindings ~standart_globals:globals vb1 vbs in
+        let globals = collect_globals_in_stru ~init:globals stru in
+        globals, stru
       | Parsetree.Pstr_type _ as td -> globals, List.append acc [ td ]
     in
     fun (Parsetree stru) ->

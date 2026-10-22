@@ -102,7 +102,7 @@ and core_type =
 [@@deriving show { with_path = false }]
 
 type structure_item =
-  | Pstr_value of value_binding (** [ let x = ... ] *)
+  | Pstr_value of value_binding * value_binding list (** [ let x = ... ] *)
   | Pstr_type of type_declaration list1 (** [ type x = ... ] *)
 [@@deriving show { with_path = false }]
 
@@ -114,4 +114,16 @@ let group_lams body =
     | not_a_lam -> List.rev acc, not_a_lam
   in
   helper [] body
+;;
+
+let is_recursive_vb (flg, _, _) =
+  match flg with
+  | Recursive -> true
+  | NonRecursive -> false
+;;
+
+let pstr_value_of_vbs vbs =
+  match vbs with
+  | [] -> failwith "Bad argument"
+  | h :: tl -> Pstr_value (h, tl)
 ;;
