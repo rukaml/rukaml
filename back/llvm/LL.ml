@@ -29,6 +29,17 @@ module type S = sig
   val build_inttoptr : ?name:string -> llvalue -> lltype -> llvalue
   val build_pointercast : ?name:string -> llvalue -> lltype -> llvalue
   val build_alloca : ?name:string -> lltype -> llvalue
+  val build_shl : ?name:string -> llvalue -> llvalue -> llvalue
+  val build_ashr : ?name:string -> llvalue -> llvalue -> llvalue
+  val build_and : ?name:string -> llvalue -> llvalue -> llvalue
+  val build_or : ?name:string -> llvalue -> llvalue -> llvalue
+  val build_zext : ?name:string -> llvalue -> lltype -> llvalue
+
+  (* Representation helpers, see LLVM_repr. *)
+  val build_untag : ?name:string -> llvalue -> llvalue
+  val build_tag : ?name:string -> llvalue -> llvalue
+  val const_int64 : lltype -> int64 -> llvalue
+  val const_tagged_int : int -> llvalue
 
   (** Just aliases *)
   val stack_array : Llvm.lltype -> Llvm.llvalue array -> Llvm.llvalue
@@ -72,6 +83,25 @@ let make context builder module_ =
     let build_inttoptr ?(name = "") e typ = Llvm.build_inttoptr e typ name builder
     let build_pointercast ?(name = "") f typ = Llvm.build_pointercast f typ name builder
     let build_alloca ?(name = "") typ = Llvm.build_alloca typ name builder
+    let build_shl ?(name = "") l r = Llvm.build_shl l r name builder
+    let build_ashr ?(name = "") l r = Llvm.build_ashr l r name builder
+    let build_and ?(name = "") l r = Llvm.build_and l r name builder
+    let build_or ?(name = "") l r = Llvm.build_or l r name builder
+    let build_zext ?(name = "") e typ = Llvm.build_zext e typ name builder
+    let i64_ty = Llvm.i64_type context
+    let shift_const = Llvm.const_int i64_ty LLVM_repr.tag_shift
+    let build_untag ?(name = "") v = Llvm.build_ashr v shift_const name builder
+
+    let build_tag ?(name = "") v =
+      Llvm.build_or
+        (Llvm.build_shl v shift_const "" builder)
+        (Llvm.const_int i64_ty 1)
+        name
+        builder
+    ;;
+
+    let const_int64 typ n = Llvm.const_of_int64 typ n true
+    let const_tagged_int n = const_int64 i64_ty (LLVM_repr.tag_int (Int64.of_int n))
 
     let set_metadata v kind fmt =
       Format.kasprintf
