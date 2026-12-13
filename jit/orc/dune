@@ -1,10 +1,23 @@
+(executable
+ (name gen_runtime_syms)
+ (modules gen_runtime_syms)
+ (libraries llvm_impl llvm))
+
+(rule
+ (target runtime_syms.inc)
+ (deps gen_runtime_syms.exe)
+ (action
+  (with-stdout-to %{target}
+   (run ./gen_runtime_syms.exe))))
+
 (library
  (name JIT_orc_lib)
+ (modules OrcEngine BackORC)
  (libraries IR JIT_engine_lib rukaml_runtime)
  (foreign_stubs
   (language cxx)
   (names rukaml_orc_jit rukaml_orc_jit_bindings)
-  (extra_deps rukaml_orc_jit.hpp ../../back/llvm/rukaml.h)
+  (extra_deps rukaml_orc_jit.hpp runtime_syms.inc ../../back/llvm/rukaml.h)
   (flags
    :standard
    -std=c++17

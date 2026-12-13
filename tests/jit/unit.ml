@@ -353,9 +353,25 @@ let test_online_delta () =
 (* Engine: lifecycle and error paths *)
 let test_engine_lifecycle () =
   expect "engine name" (Engine.name = "orc");
-  List.iter
-    (fun s -> expect ("runtime symbol " ^ s) (List.mem s Engine.runtime_symbols))
-    [ "rukaml_alloc_array"; "rukaml_applyN"; "rukaml_jit_hot"; "rukaml_prof_site" ];
+  let context = Llvm.create_context () in
+  let expected =
+    LLVM_impl.runtime_symbol_names context
+    @ [ "rukaml_apply0"
+      ; "rukaml_apply1"
+      ; "rukaml_apply2"
+      ; "rukaml_apply3"
+      ; "rukaml_apply4"
+      ; "rukaml_prof_tick"
+      ; "rukaml_prof_dump"
+      ; "rukaml_jit_hot"
+      ; "rukaml_prof_args"
+      ; "rukaml_prof_site"
+      ]
+  in
+  Llvm.dispose_context context;
+  expect
+    "runtime symbols match LLVM_impl"
+    (List.sort String.compare expected = List.sort String.compare Engine.runtime_symbols);
   let e = Engine.create () in
   let e' = Engine.create () in
   Engine.load e' (fixture "main5.ll");

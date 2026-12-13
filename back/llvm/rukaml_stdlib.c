@@ -513,6 +513,43 @@ void *rukaml_applyN(void *f, int32_t argc, ...)
   va_list argp;
   va_start(argp, argc);
 
+  /* Fast path: a fresh closure applied to all of its arguments. */
+  if (orig->args_received == 0 && argc == orig->argsc && argc <= 4)
+  {
+    switch (argc)
+    {
+    case 0:
+      va_end(argp);
+      return rukaml_apply0(orig->code);
+    case 1: {
+      void *a0 = va_arg(argp, void *);
+      va_end(argp);
+      return rukaml_apply1(orig->code, a0);
+    }
+    case 2: {
+      void *a0 = va_arg(argp, void *);
+      void *a1 = va_arg(argp, void *);
+      va_end(argp);
+      return rukaml_apply2(orig->code, a0, a1);
+    }
+    case 3: {
+      void *a0 = va_arg(argp, void *);
+      void *a1 = va_arg(argp, void *);
+      void *a2 = va_arg(argp, void *);
+      va_end(argp);
+      return rukaml_apply3(orig->code, a0, a1, a2);
+    }
+    default: {
+      void *a0 = va_arg(argp, void *);
+      void *a1 = va_arg(argp, void *);
+      void *a2 = va_arg(argp, void *);
+      void *a3 = va_arg(argp, void *);
+      va_end(argp);
+      return rukaml_apply4(orig->code, a0, a1, a2, a3);
+    }
+    }
+  }
+
   if (orig->args_received + argc == orig->argsc)
   {
     void *args[16];

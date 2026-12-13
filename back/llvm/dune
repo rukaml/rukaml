@@ -50,3 +50,22 @@
  (foreign_stubs
   (language c)
   (names rukaml_stdlib)))
+
+(rule
+ (target stdlib_cunit.exe)
+ (enabled_if
+  (not
+   (= none %{read:../../cc_llvm})))
+ (deps
+  (:src stdlib_cunit.c)
+  rukaml_stdlib.c
+  rukaml.h)
+ (action
+  (system "%{read:../../cc_llvm} %{src} rukaml_stdlib.c -lcunit -o %{target}")))
+
+(cram
+ (enabled_if
+  (not
+   (= none %{read:../../cc_llvm})))
+ (applies_to stdlib_cunit)
+ (deps stdlib_cunit.exe))

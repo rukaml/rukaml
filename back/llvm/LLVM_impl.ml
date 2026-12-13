@@ -71,6 +71,8 @@ let runtime_decls context =
   ]
 ;;
 
+let runtime_symbol_names context = List.map fst (runtime_decls context)
+
 let declare st name typ =
   Hashtbl.replace st.types name typ;
   (Llvm.declare_function name typ st.module_ : Llvm.llvalue)
