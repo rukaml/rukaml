@@ -3,6 +3,10 @@ source_filename = "main"
 
 declare void @myputc(i64)
 
+declare void @rukaml_print_int(i64, i64, i64, i64, i64, i64, i64, i64, i64)
+
+declare i64 @rukaml_print_int_1(i64)
+
 declare i64 @rukaml_applyN(i64, i64, ...)
 
 declare i64 @rukaml_alloc_closure(i64, i64)
@@ -11,13 +15,60 @@ declare i64 @rukaml_alloc_pair(i64, i64)
 
 declare i64 @rukaml_alloc_array(i64, i64)
 
+declare i64 @rukaml_alloc_block(i64, i64)
+
+declare i64 @rukaml_alloc_block_from_array(i64, i64, i64)
+
 declare i64 @rukaml_field(i64, i64)
+
+declare void @rukaml_closure_count()
+
+declare i64 @rukaml_block_tag(i64)
+
+declare i64 @rukaml_block_size(i64)
+
+declare i64 @rukaml_equal(i64, i64)
+
+declare void @rukaml_match_failure(i64)
+
+declare void @rukaml_exit(i64)
+
+declare i64 @rukaml_array_length(i64)
+
+declare i64 @rukaml_array_get(i64, i64)
+
+declare void @rukaml_array_set(i64, i64, i64)
+
+declare i64 @rukaml_array_make(i64, i64)
+
+declare i64 @rukaml_string_len(i64)
+
+declare i64 @rukaml_string_nth(i64, i64)
+
+declare i64 @rukaml_string_equal(i64, i64)
+
+declare i64 @rukaml_string_of_char_list(i64)
+
+declare i64 @rukaml_alloc_printf_closure(i64)
+
+declare i64 @rukaml_alloc_fprintf_closure(i64, i64)
+
+declare i64 @rukaml_alloc_sprintf_closure(i64)
+
+declare i64 @rukaml_stdin()
+
+declare i64 @rukaml_stdout()
+
+declare i64 @rukaml_stderr()
 
 define i64 @main() {
 entry:
   %0 = alloca [2 x i64], align 8
-  store [2 x i64] [i64 1, i64 2], ptr %0, align 4
-  %1 = ptrtoint ptr %0 to i64
-  %2 = call i64 @rukaml_alloc_array(i64 %1, i64 2)
+  %1 = getelementptr [2 x i64], ptr %0, i64 0, i64 0
+  store i64 1, ptr %1, align 4
+  %2 = getelementptr [2 x i64], ptr %0, i64 0, i64 1
+  store i64 2, ptr %2, align 4
+  %3 = ptrtoint ptr %0 to i64
+  %4 = call i64 @rukaml_alloc_array(i64 %3, i64 2)
   ret i64 0
 }
