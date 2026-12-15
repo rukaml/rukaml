@@ -504,15 +504,11 @@ let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
         (fun (acc_vb, acc_other) (flg, ((p, e) as vb)) ->
            if does_use_bad_names bad_names e
            then (flg, vb) :: acc_vb, acc_other
-           else
-             ( (* let () = Format.printf "%a doens't use bad names\n%!" Pprint.pp_pattern p in
-             let () = Format.printf "@[%a@]\n%!" Pprint.pp_value_binding vb in *)
-               acc_vb
-             , (flg, vb) :: acc_other ))
+           else acc_vb, (flg, vb) :: acc_other)
         (List.rev rec_vbs, [])
         (List.concat other_vbs)
     in
-    if List.is_empty other_vbs
+    if Base.List.is_empty other_vbs
     then [ Parsetree.pstr_value_of_vbs flg (List.map snd rec_vbs) ]
     else
       List.map (fun (flg, vb) -> Parsetree.Pstr_value (flg, vb, [])) other_vbs
@@ -555,7 +551,16 @@ let structure ?(standart_globals = standart_globals) stru =
               failwiths "not implemented %s %d" __FILE__ __LINE__)
         in
         new_glob, List.append ans (List.map (fun (_, vb) -> mk_vb1 flg vb) new_strus)
-      | Parsetree.Pstr_value _ -> failwiths "not implemented %s %d" __FILE__ __LINE__
+      | Parsetree.Pstr_value (flg, vb1, vbs) ->
+        let new_strus = value_bindings ~standart_globals:glob flg vb1 vbs in
+        let new_glob =
+          ListLabels.fold_left ~init:glob new_strus ~f:(fun acc -> function
+            | Parsetree.Pstr_value (_, (Parsetree.PVar s, _), []) -> String_set.add s acc
+            | Parsetree.Pstr_value (_, (Parsetree.PVar s, _), _) -> String_set.add s acc
+            | Parsetree.Pstr_value (_, _, _) -> acc
+            | Parsetree.Pstr_type _ -> acc)
+        in
+        new_glob, List.append ans new_strus
       | Parsetree.Pstr_type _ as td -> glob, List.append ans [ td ])
   |> snd
 ;;

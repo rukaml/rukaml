@@ -5,7 +5,6 @@ open Base
 module Format = Stdlib.Format (* silencing a warning *)
 
 let use_logging = false
-let use_logging = true
 
 let log fmt =
   if use_logging
@@ -1098,7 +1097,7 @@ let type_vbs ?(env = start_env) table flg h tl =
       R.list_foldm
         ~init:(R.return [])
         ~f:(fun acc -> function
-           | _, Parsetree.PVar name, _ ->
+           | Parsetree.PVar name, _ ->
              let* tv = fresh_var ~level:0 in
              return ((name, tv) :: acc)
            | _ -> assert false)
@@ -1114,7 +1113,7 @@ let type_vbs ?(env = start_env) table flg h tl =
       vbs
       ~init:(R.return (env, []))
       ~f:(fun (env, xs) -> function
-        | _, Parsetree.PVar name, body ->
+        | Parsetree.PVar name, body ->
           let* ty, tbody = infer env table body in
           let tv = List.Assoc.find_exn answers ~equal:String.equal name in
           let* () = unify table tv ty in
@@ -1134,7 +1133,7 @@ let type_vbs ?(env = start_env) table flg h tl =
     |> Result.map ~f:(fun (env, tvbs) ->
       let _ : (ty * Typedtree.pattern * expr) list = tvbs in
       let env, vbs =
-        List.fold_map tvbs ~init:env ~f:(fun env (ty, tpat, tbody) ->
+        List.fold_map (List.rev tvbs) ~init:env ~f:(fun env (ty, tpat, tbody) ->
           let scheme = generalize ~level:(-1) ty in
           let tvb = value_binding Recursive tpat tbody scheme in
           let env =
@@ -1291,7 +1290,7 @@ let structure_item ?(env = start_env) table pstru_item =
   let ( let* ) = Result.( >>= ) in
   let return = Result.return in
   match pstru_item with
-  | Parsetree.Pstr_value (h, tl) -> type_vbs ~env table h tl
+  | Parsetree.Pstr_value (flg, h, tl) -> type_vbs ~env table flg h tl
   | Parsetree.Pstr_type (item, []) ->
     let* env, stru_item = td ~env item in
     return (env, Tstr_type stru_item)
