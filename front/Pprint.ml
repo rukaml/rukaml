@@ -307,7 +307,6 @@ let pp_value_bindings is_rec ppf vbs =
 ;;
 
 let pp_value_binding_gen prefix is_rec ppf (pat, rhs) =
-  let (_ : _ -> (('a -> 'b -> 'c) -> 'b -> 'c, 'a, 'c) format) = prefix in
   fprintf ppf "@[<v 2>@[";
   fprintf ppf (prefix is_rec) (pp_pattern CtxLeftSideLet) pat;
   match group_lams rhs with
@@ -462,10 +461,6 @@ let value_bindings flg ppf xs =
   | [] -> failwith "bad argument"
   | h :: tl -> pp_structure_item ppf (Pstr_value (flg, h, tl))
 ;;
-
-(* fprintf ppf "@[<v>";
-  List.iter (fun vb -> fprintf ppf "%a@," pp_value_binding vb) xs;
-  fprintf ppf "@]" *)
 
 let structure = pp_stru
 

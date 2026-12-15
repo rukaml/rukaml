@@ -796,8 +796,9 @@ let%expect_test "fack" =
 ;;
 
 let fibk_with_main =
-  "let main  = let rec fibk n = if n <=1 then fun k -> k 1 else let h = fibk (n-1) in \
-   fun k -> h (fun l -> fibk (n-2) (fun r -> k (l + r)) ) in fibk 1 (fun x -> x)"
+  {|
+  let main  = let rec fibk n = if n <=1 then fun k -> k 1 else let h = fibk (n-1) in
+   fun k -> h (fun l -> fibk (n-2) (fun r -> k (l + r)) ) in fibk 1 (fun x -> x) |}
 ;;
 
 (** Dirty hack to ignore mutual recursion and types *)
