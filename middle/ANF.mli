@@ -16,6 +16,8 @@ and c_expr =
   | CConstruct of int * imm_expr list
   | CTuple of imm_expr * imm_expr * imm_expr list
   | CAtom of imm_expr
+  | CExit of int * imm_expr list
+  | CCatch of expr * int * expr
 
 and expr =
   | ELet of Parsetree.rec_flag * apat * c_expr * expr
@@ -78,6 +80,8 @@ type iterator =
   ; on_expr : iterator -> expr -> unit
   ; on_cexpr : iterator -> c_expr -> unit
   ; on_imm : iterator -> imm_expr -> unit
+  ; cexit : iterator -> int -> imm_expr list -> unit
+  ; ccatch : iterator -> expr -> int -> expr -> unit
   }
 
 val default_iterator : iterator

@@ -470,7 +470,10 @@ let allocate_locals ppf input_anf : (now:unit -> unit) * int =
     | CIte (_, th, el) ->
       helper th;
       helper el
-    | CConstruct _ | CTuple _ | CApp _ | CAtom _ -> ()
+    | CCatch (body, _, hdlr) ->
+      helper body;
+      helper hdlr
+    | CExit _ | CConstruct _ | CTuple _ | CApp _ | CAtom _ -> ()
   in
   helper input_anf;
   let count = List.length !names in
@@ -516,6 +519,7 @@ let list_iter_revindex ~f xs =
 
 let rec generate_body ppf body =
   let is_toplevel = Toplevel.is_toplevel in
+  let handlers = Hashtbl.create 8 in
   let open Frontend.Parsetree in
   let open Compile_lib in
   let dealloc_locals, locals_stack = allocate_locals ppf body in
@@ -1074,6 +1078,17 @@ let rec generate_body ppf body =
       emit_initialize_block dest ~fields:(x1 :: x2 :: xs) ~tag:0 ~name:"tuple"
     | CConstruct (tag, []) -> printfn ppf "  mov qword %a, %d" pp_dest dest tag
     | CConstruct (tag, fields) -> emit_initialize_block dest ~fields ~tag ~name:"adt"
+    | CCatch (body, e_lbl, handler) ->
+      let h_lab = Printf.sprintf "handler_%d" e_lbl in
+      let fin_lab = Printf.sprintf "catch_end_%d" (gensym ()) in
+      Hashtbl.replace handlers e_lbl h_lab;
+      helper dest body;
+      Hashtbl.remove handlers e_lbl;
+      printfn ppf "  jmp %s" fin_lab;
+      printfn ppf "%s:" h_lab;
+      helper dest handler;
+      printfn ppf "%s:" fin_lab
+    | CExit (e_lbl, _args) -> printfn ppf "  jmp %s" (Hashtbl.find handlers e_lbl)
     | rest ->
       printfn ppf ";;; TODO %s %d" __FUNCTION__ __LINE__;
       printfn ppf "; @[<h>%a@]" Compile_lib.ANF.pp_c rest;

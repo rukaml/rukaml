@@ -221,6 +221,8 @@ let on_vb (module LL : LL.S) (module TD : TOP_DEFS) : ANF.vb -> _ =
       let b = gen_a b in
       let alloc, typ = top_look_exn "rukaml_alloc_pair" in
       LL.build_call typ alloc [ a; b ]
+    | CExit _ -> failwiths "CExit is not supported by LLVM %s %d" __FUNCTION__ __LINE__
+    | CCatch _ -> failwiths "CCatch is not supported by LLVM %s %d" __FUNCTION__ __LINE__
     | anf ->
       Format.eprintf "ANF: %a\n%!" ANF.pp_c anf;
       failwiths "Unsupported case %s %d" __FUNCTION__ __LINE__

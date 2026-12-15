@@ -86,6 +86,9 @@ and mangle_names_c ~(bounded : Ident.t list) : ANF.c_expr -> ANF.c_expr = functi
       , mangle_names_a ~bounded x2
       , List.map (mangle_names_a ~bounded) xs )
   | CAtom atom -> CAtom (mangle_names_a ~bounded atom)
+  | CExit (lbl, args) -> CExit (lbl, List.map (mangle_names_a ~bounded) args)
+  | CCatch (body, lbl, hdlr) ->
+    CCatch (mangle_names_e ~bounded body, lbl, mangle_names_e ~bounded hdlr)
 
 and mangle_names_e ~(bounded : Ident.t list) : ANF.expr -> ANF.expr = function
   | ELet (Frontend.Parsetree.NonRecursive, Apat_var v, rhs, body) ->

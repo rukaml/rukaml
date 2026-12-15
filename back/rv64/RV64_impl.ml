@@ -337,7 +337,10 @@ let allocate_locals input_anf : (now:unit -> unit) * _ * _ =
     | CIte (_, th, el) ->
       helper th;
       helper el
-    | CConstruct _ | CTuple _ | CApp _ | CAtom _ -> ()
+    | CCatch (body, _, hdlr) ->
+      helper body;
+      helper hdlr
+    | CExit _ | CConstruct _ | CTuple _ | CApp _ | CAtom _ -> ()
   in
   helper input_anf;
   let local_names = Ident.Ident_set.to_list !local_names in
@@ -488,6 +491,7 @@ let generate_body is_toplevel body =
   let open Parsetree in
   let open Compile_lib in
   let dealloc_locals, locals, ra_offset = allocate_locals body in
+  let handlers : (int, string) Hashtbl.t = Hashtbl.create 8 in
   let save_callee_saved_args () =
     let args_amount = min args_in_registers (Hashtbl.length Addr_of_local.args) + 1 in
     (* "+1" because 8th reg is link for extra regs *)
@@ -1270,6 +1274,17 @@ let generate_body is_toplevel body =
         (* emit ld ra (pp_to_mach ra_name); *)
         load_ident t0 (pp_to_mach rez_slot);
         emit sd_dest t0 dest (* emit addi SP SP (2 * wordsize ()) *))
+    | CExit (e_lbl, _args) -> emit j (Hashtbl.find handlers e_lbl)
+    | CCatch (body, e_lbl, handler) ->
+      let h_lab = sprintf "handler_%d" e_lbl in
+      let fin_lab = sprintf "catch_end_%d" (gensym ()) in
+      Hashtbl.replace handlers e_lbl h_lab;
+      helper dest body;
+      Hashtbl.remove handlers e_lbl;
+      emit j fin_lab;
+      emit label h_lab;
+      helper dest handler;
+      emit label fin_lab
     | _rest ->
       Format.eprintf "@[%a@]\n%!" Compile_lib.ANF.pp_c _rest;
       failwiths "Not implemented %s %d" __FILE__ __LINE__

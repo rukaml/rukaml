@@ -37,6 +37,9 @@ and c_expr =
   | CConstruct of int * imm_expr list
   | CTuple of imm_expr * imm_expr * imm_expr list
   | CAtom of imm_expr
+  | CExit of int * imm_expr list
+  (* exit e args - jump to e handler; args on future for or-patterns *)
+  | CCatch of expr * int * expr (* catch body with exit_label handler *)
 [@@deriving show { with_path = false }]
 
 and expr =
@@ -62,6 +65,8 @@ let make_let_nonrec name rhs wher = ELet (NonRecursive, Apat_var name, rhs, wher
 let catom i = CAtom i
 let cvar name = CAtom (AVar name)
 let cite cond th el = CIte (cond, th, el)
+let cexit e_label args = CExit (e_label, args)
+let ccatch body e_label handler = CCatch (body, e_label, handler)
 let alam name e = ALam (Apat_var name, e)
 let elam name e = complex_of_atom (alam name e)
 let elet flg pat cexp exp = ELet (flg, pat, cexp, exp)
@@ -157,6 +162,18 @@ include struct
         th
         helper
         el
+    | CExit (e_label, []) -> fprintf ppf "exit %d" e_label
+    | CExit (e_label, args) ->
+      fprintf ppf "@[(exit %d %a)@]" e_label (pp_comma_list helper_a) args
+    | CCatch (body, e_label, handler) ->
+      fprintf
+        ppf
+        "@[<v>@[(catch@ %a@]@ @[with (%d)@ %a)@]@]"
+        helper
+        body
+        e_label
+        helper
+        handler
 
   and helper_a ppf = function
     | ALam (arg1, EComplex (CAtom (ALam (arg2, EComplex (CAtom (ALam (arg3, e))))))) ->
@@ -237,6 +254,10 @@ let used_once_as_function ~where name =
       List.iter helper_i cs
     | CConstruct (_, args) -> List.iter helper_i args
     | CAtom i -> helper_i i
+    | CExit (_, args) -> List.iter helper_i args
+    | CCatch (body, _, handler) ->
+      helper body;
+      helper handler
   and helper_i = function
     | AVar id when Ident.equal id name -> incr used
     | APrimitive _ | AUnit | AConst _ | AVar _ -> ()
@@ -277,6 +298,10 @@ let used_once_in_if ~where name =
     | CConstruct (_, args) -> List.iter helper_i args
     | CAtom (AVar id) when Ident.equal id name -> incr used
     | CAtom i -> helper_i i
+    | CExit (_, args) -> List.iter helper_i args
+    | CCatch (body, _, handler) ->
+      helper body;
+      helper handler
   and helper_i = function
     | AVar id when Ident.equal id name -> incr used
     | APrimitive _ | AUnit | AConst _ | AVar _ -> ()
@@ -333,6 +358,8 @@ let substitute ~where ident1 (rhs : c_expr) : expr =
       CApp (_f, map _arg1, List.map map _args)
     | CTuple (i1, i2, is) -> CTuple (helperi i1, helperi i2, List.map helperi is)
     | CConstruct (tag, is) -> CConstruct (tag, List.map helperi is)
+    | CExit (label, args) -> CExit (label, List.map helperi args)
+    | CCatch (body, label, handler) -> CCatch (helper body, label, helper handler)
     | c ->
       Format.eprintf "%a\n%!" pp_c c;
       Format.eprintf "can't substitute %a -> %a\n%!" Ident.pp ident1 pp_c rhs;
@@ -425,6 +452,9 @@ let simplify : _ Arity_map.t -> expr -> expr =
       | CApp (f, arg1, args) ->
         CApp (helper_a acc f, helper_a acc arg1, List.map (helper_a acc) args)
       | CIte (cond, th, el) -> CIte (helper_c acc cond, helper acc th, helper acc el)
+      | CExit (label, args) -> CExit (label, List.map (helper_a acc) args)
+      | CCatch (body, label, handler) ->
+        CCatch (helper acc body, label, helper acc handler)
     in
     (* log "Simpl_c: @[%a@] ~~> @[%a@] " pp_c e pp_c rez; *)
     rez
@@ -636,6 +666,33 @@ let anf_pat pat ?(kbefore = fun _ -> Fun.id) k =
     kbefore name_p (helper pat name_p (fun () -> k name_p))
 ;;
 
+type matrix_row =
+  Typedtree.pattern list
+  * (Ident.t * c_expr) list
+  * Typedtree.expr (* Patterns, bindings, expression *)
+
+type matrix = matrix_row list
+
+type exhaustiveness =
+  | Total
+  | Partial
+
+type default_handlers = (matrix * int) list
+type context_row = Typedtree.pattern list * Typedtree.pattern list
+type context = context_row list
+
+module ExitMap = Map.Make (Int)
+
+type jump_summary = context ExitMap.t
+
+let reset_exit_labels, fresh_exit_label =
+  let n = ref 0 in
+  ( (fun () -> n := 0)
+  , fun () ->
+      incr n;
+      !n )
+;;
+
 let anf =
   let has_list_typ e =
     let rec helper t =
@@ -659,57 +716,581 @@ let anf =
       CApp (APrimitive ("match_failure", 1), AConst (Parsetree.PConst_int 666), [])
     in
     let cmp a b = CApp (APrimitive ("=", 2), a, [ b ]) in
-    let rec process_cases scrut cases k =
-      match cases with
-      | [] ->
-        let fresh = gensym_id () in
-        make_let_nonrec fresh match_failure (k (AVar fresh))
-      | (pattern, expr) :: rest ->
-        let success = helper expr k in
-        let failure = process_cases scrut rest k in
-        match_pattern pattern scrut success failure
-    and match_pattern pat scrut_var success failure =
-      let make_ite cond success = EComplex (CIte (CAtom (AVar cond), success, failure)) in
-      let compare_with_constant constant =
-        let fresh = gensym_id () in
-        let rhs = cmp scrut_var constant in
-        make_let_nonrec fresh rhs @@ make_ite fresh success
-      in
-      let compare_tag (ident : Ident.t) success =
-        let expected_tag = AConst (PConst_int ident.id) in
-        let fresh_for_tag = gensym_id () in
-        let compare_tags = cmp (AVar fresh_for_tag) expected_tag in
-        let fresh_for_cmp = gensym_id () in
-        make_let_nonrec fresh_for_tag (get_tag scrut_var)
-        @@ make_let_nonrec fresh_for_cmp compare_tags
-        @@ make_ite fresh_for_cmp success
-      in
-      let match_many pats =
-        let rec aux i = function
-          | [] -> success
-          | pat :: tl ->
-            let fresh = gensym_id () in
-            let success = aux (i + 1) tl in
-            let scrut = access scrut_var i in
-            make_let_nonrec fresh scrut @@ match_pattern pat (AVar fresh) success failure
-        in
-        aux 0 pats
-      in
-      match pat with
-      | Typedtree.Tpat_any -> success
-      | Tpat_var var -> make_let_nonrec var (CAtom scrut_var) success
-      | Tpat_const c -> compare_with_constant (AConst c)
-      | Tpat_unit -> compare_with_constant (AConst (PConst_int 0))
-      | Tpat_constr (ident, [], env) ->
-        let cinfo = Ident.String_map.find ident.Ident.hum_name env in
-        compare_with_constant (AConst (PConst_int cinfo.constr_idx))
-      | Tpat_constr (ident, args, _) -> compare_tag ident @@ match_many args
-      | Tpat_tuple (p1, p2, ps) -> match_many (p1 :: p2 :: ps)
+    let make_ite cond th el = EComplex (CIte (CAtom (AVar cond), th, el)) in
+    let is_wild_or_var = function
+      | Typedtree.Tpat_any | Tpat_var _ -> true
+      | _ -> false
     in
+    let is_constr = function
+      | Typedtree.Tpat_constr _ | Tpat_const _ | Tpat_tuple _ | Tpat_unit -> true
+      | _ -> false
+    in
+    let constr_info = function
+      | Typedtree.Tpat_constr (ident, _, env) ->
+        Ident.String_map.find ident.Ident.hum_name env
+      | _ -> failwiths "Not a constructor"
+    in
+    let same_info (c1 : Typedtree.constructor_info) (c2 : Typedtree.constructor_info) =
+      Ident.equal c1.constr_type_ident c2.constr_type_ident
+      && c1.constr_idx = c2.constr_idx
+    in
+    let same_constr c1 c2 =
+      match c1, c2 with
+      | Typedtree.Tpat_constr _, Typedtree.Tpat_constr _ ->
+        same_info (constr_info c1) (constr_info c2)
+      | Tpat_tuple _, Tpat_tuple _ | Tpat_unit, Tpat_unit -> true
+      | Tpat_const const1, Tpat_const const2 -> const1 = const2
+      | _ -> false
+    in
+    let constr_args = function
+      | Typedtree.Tpat_constr (_, pats, _) -> pats
+      | Tpat_tuple (fst, snd, tl) -> fst :: snd :: tl
+      | _ -> []
+    in
+    let constr_arity c =
+      match c with
+      | Typedtree.Tpat_constr _ -> List.length (constr_info c).constr_args
+      | Tpat_tuple (_, _, tl) -> 2 + List.length tl
+      | _ -> 0
+    in
+    let constr_set_wild c =
+      let len = constr_arity c in
+      match c with
+      | Typedtree.Tpat_constr (ident, _, env) ->
+        Typedtree.Tpat_constr (ident, List.init len (fun _ -> Typedtree.Tpat_any), env)
+      | Tpat_tuple _ ->
+        Tpat_tuple (Tpat_any, Tpat_any, List.init (len - 2) (fun _ -> Typedtree.Tpat_any))
+      | c -> c
+    in
+    let constr_set_args c args =
+      let correct_len = constr_arity c in
+      if correct_len != List.length args
+      then failwiths "Incorrect argument count"
+      else (
+        match c with
+        | Typedtree.Tpat_constr (ident, _, env) -> Typedtree.Tpat_constr (ident, args, env)
+        | Tpat_tuple _ ->
+          let fst, snd, tl =
+            List.hd args, List.hd (List.tl args), List.tl (List.tl args)
+          in
+          Tpat_tuple (fst, snd, tl)
+        | c -> c)
+    in
+    let rec least_upper_bound_pattern p1 p2 =
+      match p1, p2 with
+      | (Typedtree.Tpat_any | Tpat_var _), p | p, (Typedtree.Tpat_any | Tpat_var _) ->
+        Some p
+      | Tpat_unit, Tpat_unit -> Some Tpat_unit
+      | Tpat_const c1, Tpat_const c2 when c1 = c2 -> Some (Tpat_const c1)
+      | Tpat_constr (ident1, pats1, env1), Tpat_constr (_, pats2, _)
+        when same_info (constr_info p1) (constr_info p2) ->
+        (match least_upper_bound_patterns pats1 pats2 with
+         | Some pats -> Some (Tpat_constr (ident1, pats, env1))
+         | _ -> None)
+      | Tpat_tuple (a1, b1, pats1), Tpat_tuple (a2, b2, pats2) ->
+        (match
+           ( least_upper_bound_pattern a1 a2
+           , least_upper_bound_pattern b1 b2
+           , least_upper_bound_patterns pats1 pats2 )
+         with
+         | Some a, Some b, Some pats -> Some (Tpat_tuple (a, b, pats))
+         | _ -> None)
+      | _ -> None
+    and least_upper_bound_patterns ps1 ps2 =
+      match ps1, ps2 with
+      | [], [] -> Some []
+      | p1 :: tail1, p2 :: tail2 ->
+        (match
+           least_upper_bound_pattern p1 p2, least_upper_bound_patterns tail1 tail2
+         with
+         | Some p, Some ps -> Some (p :: ps)
+         | _ -> None)
+      | _ -> None
+    in
+    let matr_rows_compatible ((r1, _, _) : matrix_row) ((r2, _, _) : matrix_row) =
+      Option.is_some (least_upper_bound_patterns r1 r2)
+    in
+    let rec pat_leq p1 p2 =
+      match p1, p2 with
+      | _ when is_wild_or_var p1 -> true
+      | _ when is_wild_or_var p2 -> false
+      | _ when same_constr p1 p2 ->
+        List.for_all2 pat_leq (constr_args p1) (constr_args p2)
+      | _ -> false
+    in
+    let ctx_row_leq ((r1, l1) : context_row) ((r2, l2) : context_row) =
+      List.for_all2 pat_leq r1 r2 && List.for_all2 pat_leq l1 l2
+    in
+    let ctx_simplify ctx =
+      List.fold_left
+        (fun acc row ->
+           if List.exists (fun acc_row -> ctx_row_leq acc_row row) acc
+           then acc
+           else row :: List.filter (fun acc_row -> not (ctx_row_leq row acc_row)) acc)
+        []
+        ctx
+    in
+    let ctx_column_set_wild ctx idx =
+      List.map
+        (fun (l, r) ->
+           let l_len = List.length l in
+           if idx < l_len
+           then List.mapi (fun i p -> if i = idx then Typedtree.Tpat_any else p) l, r
+           else
+             l, List.mapi (fun i p -> if i = idx - l_len then Typedtree.Tpat_any else p) r)
+        ctx
+    in
+    let ctx_normalize ctx =
+      let max_ctx_len = 32 in
+      let small ctx = List.length ctx <= max_ctx_len in
+      let ctx = ctx_simplify ctx in
+      if small ctx
+      then ctx
+      else (
+        let ctx =
+          ctx_simplify
+            (List.map
+               (fun (left, right) ->
+                  ( List.map (fun pat -> constr_set_wild pat) left
+                  , List.map (fun pat -> constr_set_wild pat) right ))
+               ctx)
+        in
+        if small ctx
+        then ctx
+        else (
+          let l_len, r_len =
+            let r, l = List.hd ctx in
+            List.length r, List.length l
+          in
+          (* First wilding right part from right to left, second left part from left to right *)
+          let order =
+            List.init (max 0 (r_len - 1)) (fun i -> l_len + r_len - 1 - i)
+            @ List.init (max 0 (l_len - 1)) (fun i -> i)
+          in
+          let rec set_cols_wild ctx = function
+            | [] -> ctx
+            | i :: tl ->
+              let ctx = ctx_simplify (ctx_column_set_wild ctx i) in
+              if small ctx then ctx else set_cols_wild ctx tl
+          in
+          let ctx = set_cols_wild ctx order in
+          if small ctx
+          then ctx
+          else
+            [ ( List.init l_len (fun _ -> Typedtree.Tpat_any)
+              , List.init r_len (fun _ -> Typedtree.Tpat_any) )
+            ]))
+    in
+    let ctx_union ctx1 ctx2 = ctx_normalize (ctx1 @ ctx2) in
+    let ctx_intersect ctx1 ctx2 =
+      List.concat_map
+        (fun (left1, right1) ->
+           List.filter_map
+             (fun (left2, right2) ->
+                match
+                  ( least_upper_bound_patterns left1 left2
+                  , least_upper_bound_patterns right1 right2 )
+                with
+                | Some l, Some r -> Some (l, r)
+                | _ -> None)
+             ctx2)
+        ctx1
+    in
+    let ctx_extract p ctx =
+      match ctx with
+      | [] -> []
+      | (l, r) :: _ ->
+        let p_ctx =
+          [ ( List.map (fun _ -> Typedtree.Tpat_any) l
+            , p :: List.map (fun _ -> Typedtree.Tpat_any) (List.tl r) )
+          ]
+        in
+        ctx_intersect ctx p_ctx
+    in
+    let ctx_spec c ctx =
+      let wilds = List.init (constr_arity c) (fun _ -> Typedtree.Tpat_any) in
+      let c_wild = constr_set_wild c in
+      List.filter_map
+        (fun (left, right) ->
+           match right with
+           | hd :: tl ->
+             if same_constr hd c
+             then Some (left @ [ c_wild ], constr_args hd @ tl)
+             else if is_wild_or_var hd
+             then Some (left @ [ c_wild ], wilds @ tl)
+             else None
+           | [] -> failwiths "Empty context right row")
+        ctx
+    in
+    let ctx_col ctx =
+      let rec divide_list lst n =
+        if n <= 0
+        then [], lst
+        else (
+          match lst with
+          | [] -> [], []
+          | hd :: tl ->
+            let hd_list, tl_list = divide_list tl (n - 1) in
+            hd :: hd_list, tl_list)
+      in
+      List.map
+        (fun (left, right) ->
+           match List.rev left with
+           | hd :: tl when is_constr hd ->
+             let args, right_tail = divide_list right (constr_arity hd) in
+             List.rev tl, constr_set_args hd args :: right_tail
+           | _ -> failwiths "Incompatible pattern type in left context list")
+        ctx
+    in
+    let ctx_edge_down ctx =
+      List.map
+        (fun (left, right) ->
+           match right with
+           | hd :: tl -> left @ [ hd ], tl
+           | [] -> failwiths "Empty right in context")
+        ctx
+    in
+    let ctx_edge_up ctx =
+      List.map
+        (fun (left, right) ->
+           match List.rev left with
+           | hd :: tl -> List.rev tl, [ hd ] @ right
+           | [] -> failwiths "Empty left in context")
+        ctx
+    in
+    let scrut_spec c_arity scrut =
+      let fields = List.init c_arity (fun _ -> gensym_id ~prefix:"field" ()) in
+      fields, List.map (fun field -> AVar field) fields @ List.tl scrut
+    in
+    let matrix_spec c fields scrut_hd matrix =
+      let wilds = List.map (fun _ -> Typedtree.Tpat_any) fields in
+      List.filter_map
+        (fun (matr_pats, b, e) ->
+           match matr_pats with
+           | pat :: tail ->
+             if same_constr pat c
+             then Some (constr_args pat @ tail, b, e)
+             else if is_wild_or_var pat
+             then (
+               match pat with
+               | Tpat_var v -> Some (wilds @ tail, b @ [ v, CAtom scrut_hd ], e)
+               | _ -> Some (wilds @ tail, b, e))
+             else None
+           | [] -> failwiths "Empty martix row")
+        matrix
+    in
+    let def_edge_down def =
+      List.map
+        (fun (matr, i) -> List.map (fun (pats, b, e) -> List.tl pats, b, e) matr, i)
+        def
+    in
+    (* Not gets Tpat_const constructors, because they has infinite count *)
+    let all_constrs constr =
+      match constr with
+      | Typedtree.Tpat_constr (ident, _, env) ->
+        let current_info = Ident.String_map.find ident.hum_name env in
+        List.filter_map
+          (fun (name, info) ->
+             if
+               Ident.equal info.Typedtree.constr_type_ident current_info.constr_type_ident
+             then (
+               let arity = List.length info.Typedtree.constr_args in
+               Some
+                 (Typedtree.Tpat_constr
+                    ( Ident.of_string name
+                    , List.init arity (fun _ -> Typedtree.Tpat_any)
+                    , env )))
+             else None)
+          (Ident.String_map.bindings env)
+      | Tpat_tuple _ -> [ constr_set_wild constr ]
+      | Tpat_unit -> [ Tpat_unit ]
+      | _ -> []
+    in
+    let available_constrs matrix =
+      List.fold_right
+        (fun (pats, _, _) acc ->
+           let head = List.hd pats in
+           if is_constr head && not (List.exists (fun c -> same_constr head c) acc)
+           then head :: acc
+           else acc)
+        matrix
+        []
+    in
+    let compile_bindings bindings body =
+      List.fold_right (fun (v, rhs) -> make_let_nonrec v rhs) bindings body
+    in
+    let rec divide_while matrix cond =
+      match matrix with
+      | [] -> [], []
+      | (pat :: pats, b, e) :: tl when cond pat ->
+        let result, rest = divide_while tl cond in
+        (pat :: pats, b, e) :: result, rest
+      | _ -> [], matrix
+    in
+    let divide_all matrix =
+      let rec divide_rec matrix acc =
+        match matrix with
+        | [] -> List.rev acc
+        | (pats, _, _) :: _ ->
+          let pat = List.hd pats in
+          if is_wild_or_var pat
+          then (
+            let result, rest = divide_while matrix is_wild_or_var in
+            divide_rec rest (result :: acc))
+          else (
+            let c0, rest = divide_while matrix is_constr in
+            let rec rest_sorting c r = function
+              | [] -> c0 @ c, r
+              | ((pats, _, _) as row) :: tl ->
+                let pat = List.hd pats in
+                if is_constr pat && not (List.exists (matr_rows_compatible row) r)
+                then rest_sorting (c @ [ row ]) r tl
+                else rest_sorting c (r @ [ row ]) tl
+            in
+            let c, r = rest_sorting [] [] rest in
+            divide_rec r (c :: acc))
+      in
+      divide_rec matrix []
+    in
+    let summary_edge_up summ = ExitMap.map ctx_edge_up summ in
+    let def_spec c fields scrut_hd def =
+      List.filter_map
+        (fun (matr, e) ->
+           match matrix_spec c fields scrut_hd matr with
+           | [] -> None
+           | m -> Some (m, e))
+        def
+    in
+    let summary_union summ1 summ2 =
+      ExitMap.union (fun _ ctx1 ctx2 -> Some (ctx_union ctx1 ctx2)) summ1 summ2
+    in
+    let rec process_matrix
+              (scrut : imm_expr list)
+              (matrix : matrix)
+              (ex : exhaustiveness)
+              (def : default_handlers)
+              (ctx : context)
+              k
+      : expr * jump_summary
+      =
+      match matrix with
+      | [] -> failwiths "Empty matrix"
+      (* Basic case *)
+      | ([], binds, expr) :: _ -> compile_bindings binds (helper expr k), ExitMap.empty
+      (* Variable case *)
+      | _ when List.for_all (fun (p, _, _) -> is_wild_or_var (List.hd p)) matrix ->
+        let scrut_hd, scrut_tl = List.hd scrut, List.tl scrut in
+        let fst_binded_matrix =
+          List.map
+            (fun (p, b, e) ->
+               match p with
+               | Typedtree.Tpat_var v :: tail -> tail, b @ [ v, CAtom scrut_hd ], e
+               | _ -> List.tl p, b, e)
+            matrix
+        in
+        let expr, summ =
+          process_matrix
+            scrut_tl
+            fst_binded_matrix
+            ex
+            (def_edge_down def)
+            (ctx_edge_down ctx)
+            k
+        in
+        expr, summary_edge_up summ
+      (* Constructor case *)
+      | _ when List.for_all (fun (p, _, _) -> is_constr (List.hd p)) matrix ->
+        let available = available_constrs matrix in
+        let all = all_constrs (List.hd available) in
+        let scrut_hd = List.hd scrut in
+        let available_branches, available_summ =
+          List.fold_right
+            (fun c (bs, s) ->
+               let c_arity = constr_arity c in
+               let fields, sp_scrut = scrut_spec c_arity scrut in
+               let sp_matrix = matrix_spec c fields scrut_hd matrix in
+               let sp_def = def_spec c fields scrut_hd def in
+               let sp_ctx = ctx_spec c ctx in
+               let expr, summ = process_matrix sp_scrut sp_matrix ex sp_def sp_ctx k in
+               let expr =
+                 List.fold_right2
+                   (fun field i acc -> make_let_nonrec field (access scrut_hd i) acc)
+                   fields
+                   (List.init c_arity (fun i -> i))
+                   expr
+               in
+               (c, expr) :: bs, summary_union s (ExitMap.map ctx_col summ))
+            available
+            ([], ExitMap.empty)
+        in
+        let infinite =
+          match List.hd available with
+          | Tpat_const _ -> true
+          | _ -> false
+        in
+        let missing =
+          List.filter (fun c -> not (List.exists (same_constr c) available)) all
+        in
+        let missing_branches, default, missing_summ =
+          if ex = Total
+          then [], None, ExitMap.empty
+          else if infinite
+          then (
+            match def with
+            | (_, e1) :: _ ->
+              [], Some (EComplex (CExit (e1, []))), ExitMap.singleton e1 ctx
+            | _ -> [], Some (EComplex match_failure), ExitMap.empty)
+          else (
+            let branches, summ =
+              List.fold_right
+                (fun c (bs, s) ->
+                   let probe = constr_set_wild c in
+                   let q_c = ctx_extract probe ctx in
+                   let q_left = List.map (fun (_, r) -> [], r) q_c in
+                   let handler =
+                     List.find_opt
+                       (fun (matr, _) ->
+                          ctx_intersect q_left (List.map (fun (p, _, _) -> [], p) matr)
+                          != [])
+                       def
+                   in
+                   match handler with
+                   | None ->
+                     (match c with
+                      (* Syntetic branch to match failure for null-arity constr, 
+                         which prevents further attempts to get his tag *)
+                      | Typedtree.Tpat_constr _ when constr_arity c = 0 ->
+                        (c, EComplex match_failure) :: bs, s
+                      | _ -> bs, s)
+                   | Some (_, e_lbl) ->
+                     ( (c, EComplex (CExit (e_lbl, []))) :: bs
+                     , summary_union s (ExitMap.singleton e_lbl q_c) ))
+                missing
+                ([], ExitMap.empty)
+            in
+            branches, None, summ)
+        in
+        let all_branches = available_branches @ missing_branches in
+        let single_full =
+          (not infinite)
+          && missing_branches = []
+          && List.length available_branches = 1
+          && List.for_all (fun c -> List.exists (same_constr c) available) all
+        in
+        let expr =
+          if single_full
+          then snd (List.hd all_branches)
+          else (
+            let is_null_arity c =
+              match c with
+              | Typedtree.Tpat_constr _ -> constr_arity c = 0
+              | _ -> false
+            in
+            let null_arity, not_null_arity =
+              List.partition (fun (p, _) -> is_null_arity p) all_branches
+            in
+            let all_branches = null_arity @ not_null_arity in
+            let tag_var = gensym_id ~prefix:"tag" () in
+            let test p =
+              match p with
+              | Typedtree.Tpat_constr _ ->
+                let idx = AConst (PConst_int (constr_info p).constr_idx) in
+                if constr_arity p = 0 then cmp scrut_hd idx else cmp (AVar tag_var) idx
+              | Tpat_const c -> cmp scrut_hd (AConst c)
+              | _ -> failwiths "Incorrect pattern"
+            in
+            let rec switch tag_getted = function
+              | [] ->
+                (match default with
+                 | Some e -> e
+                 | None -> EComplex match_failure)
+              | (p, e) :: tl ->
+                let cond_var = gensym_id () in
+                let need_tag =
+                  match p with
+                  | Typedtree.Tpat_constr _ when constr_arity p > 0 -> true
+                  | _ -> false
+                in
+                if need_tag && not tag_getted
+                then
+                  make_let_nonrec
+                    tag_var
+                    (get_tag scrut_hd)
+                    (make_let_nonrec
+                       cond_var
+                       (test p)
+                       (make_ite cond_var e (switch true tl)))
+                else
+                  make_let_nonrec
+                    cond_var
+                    (test p)
+                    (make_ite cond_var e (switch tag_getted tl))
+            in
+            switch false all_branches)
+        in
+        expr, summary_union available_summ missing_summ
+      (* Mixture case *)
+      | _ ->
+        let parts = divide_all matrix in
+        let labeled =
+          match parts with
+          | [] -> failwiths "Empty parts"
+          | p0 :: tl -> (p0, None) :: List.map (fun p -> p, Some (fresh_exit_label ())) tl
+        in
+        let rec loop parts acc_expr acc_summ ctx =
+          match parts with
+          | [] ->
+            ( (match acc_expr with
+               | Some e -> e
+               | None -> failwiths "Empty parts")
+            , acc_summ )
+          | (hd, hd_lbl) :: tl ->
+            let later_def =
+              List.filter_map
+                (fun (m, l) ->
+                   match l with
+                   | Some e -> Some (m, e)
+                   | None -> None)
+                tl
+            in
+            let hd_ex = if tl = [] then ex else Partial in
+            let hd_expr, hd_summ =
+              process_matrix scrut hd hd_ex (later_def @ def) ctx k
+            in
+            let merged_summ = summary_union acc_summ hd_summ in
+            let acc_expr, acc_summ =
+              match hd_lbl, acc_expr with
+              | None, _ -> Some hd_expr, merged_summ
+              | Some e_lbl, Some prev_expr ->
+                ( Some (EComplex (CCatch (prev_expr, e_lbl, hd_expr)))
+                , ExitMap.remove e_lbl merged_summ )
+              | _ -> failwiths "None previous expr with exist exit label"
+            in
+            let next_ctx =
+              match tl with
+              | (_, Some e_lbl) :: _ ->
+                (match ExitMap.find_opt e_lbl merged_summ with
+                 | Some c -> c
+                 | None -> [])
+              | _ -> []
+            in
+            loop tl acc_expr acc_summ next_ctx
+        in
+        loop labeled None ExitMap.empty ctx
+    in
+    let matrix = List.map (fun (p, e) -> [ p ], [], e) cases in
     let k scrut =
       let fresh = gensym_id () in
-      let wher = process_cases (AVar fresh) cases k in
-      make_let_nonrec fresh (CAtom scrut) wher
+      let fail_e = fresh_exit_label () in
+      let fail_matrix = [ [ Typedtree.Tpat_any ], [], Typedtree.TUnit ] in
+      let init_ctx = [ [], [ Typedtree.Tpat_any ] ] in
+      let expr, _ =
+        process_matrix [ AVar fresh ] matrix Partial [ fail_matrix, fail_e ] init_ctx k
+      in
+      make_let_nonrec
+        fresh
+        (CAtom scrut)
+        (EComplex (CCatch (expr, fail_e, EComplex match_failure)))
     in
     helper scrutinee k
   in
@@ -921,6 +1502,8 @@ type iterator =
   ; on_expr : iterator -> expr -> unit
   ; on_cexpr : iterator -> c_expr -> unit
   ; on_imm : iterator -> imm_expr -> unit
+  ; cexit : iterator -> int -> imm_expr list -> unit
+  ; ccatch : iterator -> expr -> int -> expr -> unit
   }
 
 let default_iterator =
@@ -954,7 +1537,9 @@ let default_iterator =
         | CTuple (a, b, cs) -> self.ctuple self a b cs
         | CConstruct (tag, ass) -> self.cconstruct self tag ass
         | CIte (c, th, el) -> self.cite self c th el
-        | CApp (f, arg1, args) -> self.capp self f arg1 args)
+        | CApp (f, arg1, args) -> self.capp self f arg1 args
+        | CExit (label, args) -> self.cexit self label args
+        | CCatch (body, label, handler) -> self.ccatch self body label handler)
   ; on_imm =
       (fun self -> function
          | AUnit -> ()
@@ -963,5 +1548,10 @@ let default_iterator =
          | APrimitive (name, arity) -> self.aprimitive self name arity
          | AArray xs -> self.aarray self xs
          | ALam (pat, e) -> self.alam self pat e)
+  ; cexit = (fun self _label args -> List.iter (self.on_imm self) args)
+  ; ccatch =
+      (fun self body _label args ->
+        self.on_expr self body;
+        self.on_expr self args)
   }
 ;;
