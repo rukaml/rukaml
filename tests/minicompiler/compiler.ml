@@ -703,9 +703,7 @@ let parse_stmt_for parse_stmt =
               (bind (option parse_expression) (fun cond_opt ->
                    drop_left
                      (skip_ws (char ';'))
-                     (bind
-                        (option (parse_expr_assign parse_expression))
-                        (fun iter_opt ->
+                     (bind (option parse_expr_assign) (fun iter_opt ->
                           drop_left (skip_ws rparen)
                             (map
                                (choice2

@@ -12,8 +12,8 @@ $ echo 'int main(){return;}' > program.c
   
   
   GC statistics
-  Total allocations: 14336(words)
-  Currently allocated: 14336(words)
+  Total allocations: 14309(words)
+  Currently allocated: 14309(words)
   Current bank: 0
   int fact_rec(int n) {
     if ((n < 1)) {
@@ -23,8 +23,8 @@ $ echo 'int main(){return;}' > program.c
     return (n * fact_rec((n - 1)));
   }
   GC statistics
-  Total allocations: 15050(words)
-  Currently allocated: 15050(words)
+  Total allocations: 15023(words)
+  Currently allocated: 15023(words)
   Current bank: 0
 
 
@@ -44,8 +44,8 @@ $ echo 'int main(){return;}' > program.c
   
   
   GC statistics
-  Total allocations: 14335(words)
-  Currently allocated: 14335(words)
+  Total allocations: 14308(words)
+  Currently allocated: 14308(words)
   Current bank: 0
   .global fact_rec
   .text
@@ -124,8 +124,8 @@ $ echo 'int main(){return;}' > program.c
   m[30] = (0x81u << 16) + 0x113u;  /* 34:   addi sp, sp, 8 */
   m[31] = (0x0u << 16) + 0x8067u;  /* 35:   ret */
   GC statistics
-  Total allocations: 24156(words)
-  Currently allocated: 24156(words)
+  Total allocations: 24129(words)
+  Currently allocated: 24129(words)
   Current bank: 0
 
 
