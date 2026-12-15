@@ -1089,9 +1089,7 @@ let vb ?(env = start_env) table flg (pat, body) : (_, [> error ]) Result.t =
 ;;
 
 let type_vbs ?(env = start_env) table flg h tl =
-  log "%s %d" Stdlib.__FUNCTION__ Stdlib.__LINE__;
-  log "%a\n" Pprint.structure [ Pstr_value (flg, h, tl) ];
-  let foo vbs =
+  let helper vbs =
     let open R.Syntax in
     let* answers =
       R.list_foldm
@@ -1123,15 +1121,12 @@ let type_vbs ?(env = start_env) table flg h tl =
   match tl with
   | [] ->
     let ( let* ) = Result.( >>= ) in
-    let return = Result.return in
     let* env, typed_vb = vb ~env table flg h in
-    return (env, Tstr_value typed_vb)
+    Result.return (env, Tstr_value typed_vb)
   | _ ->
-    (* assert (Parsetree.is_recursive_vb h); *)
-    let vbs = h :: tl in
-    run (foo vbs)
+    helper (h :: tl)
+    |> run
     |> Result.map ~f:(fun (env, tvbs) ->
-      let _ : (ty * Typedtree.pattern * expr) list = tvbs in
       let env, vbs =
         List.fold_map (List.rev tvbs) ~init:env ~f:(fun env (ty, tpat, tbody) ->
           let scheme = generalize ~level:(-1) ty in

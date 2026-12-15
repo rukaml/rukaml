@@ -114,15 +114,12 @@ module Compiler = struct
             (List.map (fun (flg, vb) -> Parsetree.Pstr_value (flg, vb, [])) stru) )
       | Pstr_value (flg, vb1, vbs) ->
         let stru = CConv.value_bindings ~standart_globals:globals flg vb1 vbs in
-        (* Format.printf "STRU 2:\n@[%a@]\n\n" Pprint.structure stru; *)
         let globals = collect_globals_in_stru ~init:globals stru in
         globals, List.append acc stru
       | Parsetree.Pstr_type _ as td -> globals, List.append acc [ td ]
     in
     fun (Parsetree stru) ->
-      (* Format.printf "STRU:\n@[%a@]\n\n" Pprint.structure stru; *)
       let _, stru = ListLabels.fold_left stru ~init:(CConv.standart_globals, []) ~f in
-      (* Format.printf "STRU:\n@[%a@]\n\n" Pprint.structure stru; *)
       k (Parsetree stru)
   ;;
 
