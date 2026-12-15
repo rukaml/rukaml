@@ -116,12 +116,6 @@ let group_lams body =
   helper [] body
 ;;
 
-let is_recursive_vb (flg, _, _) =
-  match flg with
-  | Recursive -> true
-  | NonRecursive -> false
-;;
-
 let pstr_value_of_vbs flg vbs =
   match vbs with
   | [] -> failwith "Bad argument of pstr_value_of_vbs"

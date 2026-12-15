@@ -716,16 +716,16 @@ let value_binding = letdef (pack.expr pack) <* ws
 
 let value_bindings =
   let rhs = pack.expr pack in
-  let* head = letdef rhs <* ws in
-  let* tl = many (letdef_gen (keyword "and" *> ws *> return Recursive) rhs) in
-  return (head, tl)
+  let* flg, v1, b1 = letdef rhs <* ws in
+  let* tl = many (letdef_gen (keyword "and" *> ws) rhs) in
+  return (flg, (v1, b1), List.map (fun (_, b, c) -> b, c) tl)
 ;;
 
 let skip_separator = option () (ws *> string ";;" *> return ())
 
 let tracing_many1 (f : structure_item t) =
   let describe_si ppf = function
-    | Parsetree.Pstr_value ((flg, pat, _), []) ->
+    | Parsetree.Pstr_value (flg, (pat, _), []) ->
       Format.fprintf ppf "let %a %a" pp_rec_flag flg pp_pattern pat
     | Parsetree.Pstr_value _ -> failwith "not impelemented"
     | Pstr_type (h, _) -> Format.fprintf ppf "type %s" h.pty_name
@@ -759,7 +759,7 @@ let tracing_many1 (f : structure_item t) =
 let structure =
   many1
     (value_bindings
-     >>| (fun (h, tl) -> Pstr_value (h, tl))
+     >>| (fun (flg, h, tl) -> Pstr_value (flg, h, tl))
      <|> (type_declaration >>| fun td -> Pstr_type td)
      <* skip_separator)
 ;;
@@ -831,7 +831,14 @@ let parse_pat_exn str =
 ;;
 
 let parse_vb_exn str =
-  (* Stdlib.Format.printf "parsing a string '%s'\n%!" str; *)
+  match parse_string ~consume:All (value_bindings <* ws <* end_of_input) str with
+  | Result.Error e ->
+    Format.eprintf "Error: %s\n" e;
+    failwith "Error during parsing"
+  | Ok (flg, h, tl) -> flg, h :: tl
+;;
+
+let parse1_vb_exn str =
   match parse_string ~consume:All (value_binding <* ws <* end_of_input) str with
   | Result.Error e ->
     Format.eprintf "Error: %s\n" e;
@@ -839,11 +846,12 @@ let parse_vb_exn str =
   | Ok r -> r
 ;;
 
-let value_bindings = many1 (value_binding <* skip_separator)
+let value_bindings = many1 (value_bindings <* skip_separator)
 
 let parse_value_bindings str =
   parse_string ~consume:All (value_bindings <* ws <* end_of_input) str
   |> Result.map_error (fun s -> (`Parse_error s :> [> error ]))
+  |> Result.map (List.map (fun (flg, h, tl) -> Pstr_value (flg, h, tl)))
 ;;
 
 let core_type : core_type t = core_type_alias

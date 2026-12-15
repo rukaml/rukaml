@@ -47,20 +47,24 @@ val letdef
   -> (Parsetree.rec_flag * Parsetree.pattern * Parsetree.expr) Angstrom.t
 
 val pack : dispatch
-val value_binding : Parsetree.value_binding Angstrom.t
-val value_bindings : Parsetree.value_binding list Angstrom.t
+val value_binding : (Parsetree.rec_flag * Parsetree.pattern * Parsetree.expr) Angstrom.t
+
+val value_bindings
+  : (Parsetree.rec_flag * Parsetree.value_binding * Parsetree.value_binding list) list
+      Angstrom.t
+
 val structure : Parsetree.structure_item list Angstrom.t
 
 type error = [ `Parse_error of string ]
 
 val pp_error : Format.formatter -> error -> unit
+
+open Parsetree
+
 val parse : string -> (Parsetree.expr, [> error ]) result
 val parse_pack : (dispatch -> 'a Angstrom.t) -> string -> ('a, string) result
 val parse_pat_exn : string -> Parsetree.pattern
-val parse_vb_exn : string -> Parsetree.rec_flag * Parsetree.value_binding
-
-val parse_value_bindings
-  :  string
-  -> (Parsetree.rec_flag * Parsetree.value_binding list, [> error ]) result
-
+val parse_vb_exn : string -> Parsetree.rec_flag * Parsetree.value_binding list
+val parse1_vb_exn : string -> rec_flag * pattern * expr
+val parse_value_bindings : string -> (Parsetree.structure_item list, [> error ]) result
 val parse_structure : string -> (Parsetree.structure_item list, [> error ]) result
