@@ -2,7 +2,7 @@
 
   $ ../../driver/driver.exe --print-targets
   supported targets:
-  amd64, anf, cconv, cps, llvm, parsetree, rv32, rv64, typedtree
+  amd64, anf, cconv, cps, jit, llvm, parsetree, rv32, rv64, typedtree
   $ run < mutual2.ml
   let failwith: string -> '_9 =
     fun msg -> let () : unit = ((fprintf stderr) "[compiler] error: %s 
