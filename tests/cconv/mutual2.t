@@ -357,7 +357,7 @@
                                                                  then drop_left (char '?') (bind parse_expr (__lifted_lam_27 parse_expr c)) pos
                                                                  else return c pos
   let __lifted_lam_30 v rhs = return (Pexpr_assign (v, rhs))
-  let __lifted_lam_29 v = drop_left (skip_ws (char '=')) (bind parse_expression (__lifted_lam_30 v))
+  let rec __lifted_lam_29 v = drop_left (skip_ws (char '=')) (bind parse_expression (__lifted_lam_30 v))
   and parse_expr_atom parse_expr pos = let pos = ws_exn pos in if lookahead is_open_paren pos
                                                                then parens parse_expr pos
                                                                else if lookahead is_digit pos

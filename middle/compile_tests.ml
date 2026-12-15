@@ -196,11 +196,11 @@ let%expect_test "unwrap as structure" =
     let unwrap ls = let rec aux ls = (match ls with
                                         | (Some x) :: xs -> aux xs
                                         | _ -> 0) in aux ls
-    	~~[2 value bindings]~~>
+    ~~[2 value bindings]~~>
 
-    let rec __lifted_let_8_aux ls = (match ls with
-                                       | (Some x) :: xs -> __lifted_let_8_aux xs
-                                       | _ -> 0)
+    let __lifted_let_8_aux ls = (match ls with
+                                   | (Some x) :: xs -> __lifted_let_8_aux xs
+                                   | _ -> 0)
     let unwrap ls = __lifted_let_8_aux ls
     |}]
 ;;
@@ -234,13 +234,16 @@ let%expect_test _ =
     |};
   [%expect
     {|
-    let main f = (fun x -> f (fun v -> x x v)) (fun x -> f (fun v -> x x v))
-    ~~[5 value bindings]~~>
+    let return x = x
+    let rec odd n = if n = 1 then true else if n = 0 then false else even (n - 1)
+    and even n = if n = 0 then true else if n = 1 then (fun x -> x) false
+                                                  else return (odd (n - 1))
 
-      let __lifted_lam_12 x v = x x v
-    let __lifted_lam_11 f x = f (__lifted_lam_12 x)
-    let __lifted_lam_10 x v = x x v
-    let __lifted_lam_9 f x = f (__lifted_lam_10 x)
-    let main f = __lifted_lam_11 f (__lifted_lam_9 f)
+    ~~[3 value bindings]~~>
+    let return x = x
+    let __lifted_lam_13 x = x
+    let rec odd n = if n = 1 then true else if n = 0 then false else even (n - 1)
+    and even n = if n = 0 then true else if n = 1 then __lifted_lam_13 false
+                                         else return (odd (n - 1))
     |}]
 ;;

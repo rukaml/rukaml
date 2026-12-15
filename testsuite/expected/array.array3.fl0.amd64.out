@@ -6,6 +6,8 @@ extern rukaml_alloc_extra_args
 extern rukaml_print_int
 extern rukaml_print_int_kaml
 extern rukaml_applyN
+extern rukaml_applyN_is_tailable
+extern rukaml_applyN_tail_prepare_args
 extern rukaml_field
 extern rukaml_tag
 extern rukaml_size

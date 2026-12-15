@@ -88,7 +88,7 @@ let%expect_test "CPS factorial" =
     else fack (n-1) (fun p -> k (p*n)) |};
   [%expect
     {|
-    let __lifted_lam_1 n k p =
+    let rec __lifted_lam_1 n k p =
       let temp1 = (p * n) in
       let temp2 = k temp1  in
       temp2

@@ -5,7 +5,11 @@ open Angstrom
 let test_stru str =
   match Angstrom.parse_string ~consume:All (Angstrom.many value_binding) str with
   | Result.Error e -> Format.eprintf "Error: %s\n" e
-  | Ok xs -> List.iter (Format.printf "%a\n%!" Pprint.pp_value_binding) xs
+  | Ok xs ->
+    List.iter
+      (fun (flg, pat, expr) ->
+         Format.printf "%a\n%!" (Pprint.pp_value_binding flg) (pat, expr))
+      xs
 ;;
 
 let wrap_parse_exn parser printer str =
@@ -26,7 +30,8 @@ let parse_expr_exn str =
 ;;
 
 let print_end_parse_exn input =
-  Format.printf "@[%a@]\n%!" Pprint.pp_value_binding (parse_vb_exn input)
+  let flg, vbs = parse_vb_exn input in
+  Format.printf "@[%a@]\n%!" (Pprint.value_bindings flg) vbs
 ;;
 
 let%expect_test _ =
@@ -116,15 +121,20 @@ let%expect_test _ =
 open Format
 
 let%expect_test _ =
-  let vb1 = parse_vb_exn {| let fresh_1 x acc = x |} in
-  let vb2 = parse_vb_exn {| let mul5 x = repeat 5 (fresh_1 x) 0 |} in
+  let flg1, vb1 = parse_vb_exn {| let fresh_1 x acc = x |} in
+  let flg2, vb2 = parse_vb_exn {| let mul5 x = repeat 5 (fresh_1 x) 0 |} in
+  let pp_one ppf (flg, vbs) =
+    match vbs with
+    | [ (pat, expr) ] -> Pprint.pp_value_binding flg ppf (pat, expr)
+    | _ -> failwith "expected single value binding"
+  in
   printf
     "@[%a@]\n\t~~[%d value bindings]~~>\n@[<v>%a@]\n"
-    Pprint.pp_value_binding
-    vb1
+    pp_one
+    (flg1, vb1)
     2
-    (pp_print_list ~pp_sep:(fun ppf () -> fprintf ppf "@.") Pprint.pp_value_binding)
-    [ vb1; vb2 ];
+    (pp_print_list ~pp_sep:(fun ppf () -> fprintf ppf "@.") pp_one)
+    [ flg1, vb1; flg2, vb2 ];
   [%expect
     {|
     let fresh_1 x acc = x
