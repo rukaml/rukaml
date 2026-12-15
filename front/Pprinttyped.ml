@@ -273,7 +273,8 @@ let pp_stru_item ppf = function
               | 0, _ -> "let"
               | _ -> "and")
            ppf
-           vb)
+           vb;
+         fprintf ppf "@,")
       (vb1 :: vbs);
     fprintf ppf "@]"
 ;;

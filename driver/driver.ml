@@ -51,7 +51,7 @@ module Compiler = struct
     (* extracts value_bindings from other structure_items to perform cps conv on it *)
     let vbs =
       let aux = function
-        | Parsetree.Pstr_value (_, vb, []) -> Some vb
+        | Parsetree.Pstr_value (flg, (pat, expr), []) -> Some (flg, pat, expr)
         | Pstr_value (_, _, _ :: _) ->
           failwiths
             "mutually recursive bingind are not implemented %s %d"
