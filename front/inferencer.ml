@@ -1128,7 +1128,7 @@ let type_vbs ?(env = start_env) table flg h tl =
     let* env, typed_vb = vb ~env table flg h in
     return (env, Tstr_value typed_vb)
   | _ ->
-    assert (Parsetree.is_recursive_vb h);
+    (* assert (Parsetree.is_recursive_vb h); *)
     let vbs = h :: tl in
     run (foo vbs)
     |> Result.map ~f:(fun (env, tvbs) ->

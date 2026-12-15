@@ -795,14 +795,26 @@ let%expect_test "fack" =
     |}]
 ;;
 
+let fibk_with_main =
+  "let main  = let rec fibk n = if n <=1 then fun k -> k 1 else let h = fibk (n-1) in \
+   fun k -> h (fun l -> fibk (n-2) (fun r -> k (l + r)) ) in fibk 1 (fun x -> x)"
+;;
+
+(** Dirty hack to ignore mutual recursion and types *)
+let vbs_of_stru =
+  List.map (function
+    | Pstr_type _ -> assert false
+    | Pstr_value (flg, h, []) -> flg, fst h, snd h
+    | Pstr_value (_, _, _ :: _) -> assert false)
+;;
+
 let%expect_test "fibk" =
   test_call_ar_anal
   @@ Result.get_ok
   @@ CPSConv.cps_conv
+  @@ vbs_of_stru
   @@ Result.get_ok
-  @@ Frontend.Parsing.parse_value_bindings
-       "let main  = let rec fibk n = if n <=1 then fun k -> k 1 else let h = fibk (n-1) \
-        in fun k -> h (fun l -> fibk (n-2) (fun r -> k (l + r)) ) in fibk 1 (fun x -> x)";
+  @@ Frontend.Parsing.parse_value_bindings fibk_with_main;
   [%expect
     {|
     before:
@@ -982,6 +994,7 @@ let%expect_test "(ex-)motivation for call bnd rhs co-call graph fix" =
   test_call_ar_anal
   @@ Result.get_ok
   @@ CPSConv.cps_conv
+  @@ vbs_of_stru
   @@ Result.get_ok
   @@ Frontend.Parsing.parse_value_bindings
        "let main = \n\
@@ -1102,6 +1115,7 @@ let%expect_test "toplevel apply" =
   test_call_ar_anal
   @@ Result.get_ok
   @@ CPSConv.cps_conv
+  @@ vbs_of_stru
   @@ Result.get_ok
   @@ Frontend.Parsing.parse_value_bindings
        "let ra x f =  f x\n        let a = ra 10\n        let main = a (fun x -> x * 2)  ";

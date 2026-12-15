@@ -229,7 +229,7 @@ let preconv_chore ?(with_printing = false) (rec_flag, ptrn, e) k glob_vars free_
 ;;
 
 let test_count text =
-  let vb = Frontend.Parsing.parse_vb_exn text in
+  let vb = Frontend.Parsing.parse1_vb_exn text in
   let k _ _ _ counts no_refs ref_once =
     IMap.iter (Printf.printf "id: %d; counts %d\n") counts;
     Printf.printf "ids that ref_once:\n";
@@ -604,7 +604,7 @@ let pp_error ppf : error -> _ = function
     Format.fprintf ppf "%s" msg
 ;;
 
-let test_cps text =
+(* let test_cps text =
   let open Frontend in
   let stru = Result.get_ok @@ Parsing.parse_value_bindings text in
   match cps_conv stru with
@@ -612,11 +612,19 @@ let test_cps text =
     Format.printf "%a" pp_stru cps_prog;
     ANF.reset_gensym ()
   | Error e -> Format.printf "%a\n%!" pp_error e
-;;
+;; *)
 
 let test_cps text =
   let open Frontend in
   let stru = Result.get_ok @@ Parsing.parse_value_bindings text in
+  let stru =
+    List.filter_map
+      (function
+        | Pstr_type _ -> None
+        | Pstr_value (flg, (p, e), []) -> Some (flg, p, e)
+        | Pstr_value (_, _, _ :: _) -> failwith "Mutual recursion is not supporter")
+      stru
+  in
   match cps_conv stru with
   | Ok cps_prog ->
     Format.printf "%a" pp_stru cps_prog;

@@ -15,14 +15,9 @@ val standart_globals : String_set.t
 
 val value_binding
   :  ?standart_globals:String_set.t
-  -> Parsetree.value_binding
-  -> Frontend.Parsetree.value_binding list
-
-val value_binding
-  :  ?standart_globals:String_set.t
   -> Parsetree.rec_flag
   -> Parsetree.value_binding
-  -> Frontend.Parsetree.value_binding list
+  -> (Parsetree.rec_flag * Frontend.Parsetree.value_binding) list
 
 val value_bindings
   :  ?standart_globals:String_set.t

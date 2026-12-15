@@ -306,7 +306,7 @@ let pp_value_bindings is_rec ppf vbs =
   fprintf ppf "@]"
 ;;
 
-let pp_value_binding_gen prefix is_rec ppf (is_rec, pat, rhs) =
+let pp_value_binding_gen prefix is_rec ppf (pat, rhs) =
   let (_ : _ -> (('a -> 'b -> 'c) -> 'b -> 'c, 'a, 'c) format) = prefix in
   fprintf ppf "@[<v 2>@[";
   fprintf ppf (prefix is_rec) (pp_pattern CtxLeftSideLet) pat;
@@ -323,7 +323,7 @@ let pp_value_binding is_rec ppf (pat, rhs) =
       | NonRecursive -> ("let %a " : _ format))
     is_rec
     ppf
-    (is_rec, pat, rhs)
+    (pat, rhs)
 ;;
 
 let pp_pattern = pp_pattern CtxFree

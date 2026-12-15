@@ -51,8 +51,12 @@ module Compiler = struct
     (* extracts value_bindings from other structure_items to perform cps conv on it *)
     let vbs =
       let aux = function
-        | Parsetree.Pstr_value (vb, []) -> Some vb
-        | Pstr_value _ -> failwiths "not implemented %s %d" __FILE__ __LINE__
+        | Parsetree.Pstr_value (_, vb, []) -> Some vb
+        | Pstr_value (_, _, _ :: _) ->
+          failwiths
+            "mutually recursive bingind are not implemented %s %d"
+            __FILE__
+            __LINE__
         | _ -> None
       in
       Stdlib.List.filter_map aux stru
@@ -69,12 +73,13 @@ module Compiler = struct
     in
     let open Parsetree in
     (* merges structure items back together *)
-    let rec merge acc = function
+    let rec merge acc : _ * (rec_flag * pattern * expr) list -> _ = function
       | [], [] -> List.rev acc
       | Pstr_type td :: rest, macps_vbs -> merge (Pstr_type td :: acc) (rest, macps_vbs)
-      | Pstr_value _ :: rest, macps_vb :: macps_vbs ->
-        merge (Pstr_value (macps_vb, []) :: acc) (rest, macps_vbs)
+      | Pstr_value (_, _, []) :: rest, (flg, p, e) :: macps_vbs ->
+        merge (Pstr_value (flg, (p, e), []) :: acc) (rest, macps_vbs)
       | [], _ :: _ | Pstr_value _ :: _, [] -> assert false
+      | _ -> failwiths "not implemented. %s %d " __FILE__ __LINE__
     in
     let stru = merge [] (stru, vbs) in
     k (Parsetree stru)
@@ -90,22 +95,25 @@ module Compiler = struct
           Base.List.fold ~f:collect_from_patt ~init:acc (p1 :: p2 :: ps)
         | PConstruct (_, args) -> Base.List.fold ~f:collect_from_patt ~init:acc args
       in
-      Base.List.fold ~f:(fun acc (_rec, lhs, _rhs) -> collect_from_patt acc lhs)
+      Base.List.fold ~f:(fun acc (lhs, _rhs) -> collect_from_patt acc lhs)
     in
     let collect_globals_in_stru ~init =
       List.fold_left
         (fun acc -> function
-           | Parsetree.Pstr_value (vb1, vbs) -> collect_globals ~init:acc (vb1 :: vbs)
+           | Parsetree.Pstr_value (_, vb1, vbs) -> collect_globals ~init:acc (vb1 :: vbs)
            | Pstr_type _ -> acc)
         init
     in
     let f (globals, acc) = function
-      | Parsetree.Pstr_value (vb, []) ->
-        let stru = CConv.value_binding ~standart_globals:globals vb in
-        let globals = collect_globals ~init:globals stru in
-        globals, List.append acc (List.map (fun vb -> Parsetree.Pstr_value (vb, [])) stru)
-      | Pstr_value (vb1, vbs) ->
-        let stru = CConv.value_bindings ~standart_globals:globals vb1 vbs in
+      | Parsetree.Pstr_value (flg, vb, []) ->
+        let stru = CConv.value_binding ~standart_globals:globals flg vb in
+        let globals = collect_globals ~init:globals (List.map snd stru) in
+        ( globals
+        , List.append
+            acc
+            (List.map (fun (flg, vb) -> Parsetree.Pstr_value (flg, vb, [])) stru) )
+      | Pstr_value (flg, vb1, vbs) ->
+        let stru = CConv.value_bindings ~standart_globals:globals flg vb1 vbs in
         (* Format.printf "STRU 2:\n@[%a@]\n\n" Pprint.structure stru; *)
         let globals = collect_globals_in_stru ~init:globals stru in
         globals, List.append acc stru
