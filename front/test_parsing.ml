@@ -143,3 +143,33 @@ let%expect_test _ =
     let mul5 x = repeat 5 (fresh_1 x) 0
 |}]
 ;;
+
+let%expect_test _ =
+  parse_expr_exn {| function | x -> x | y -> y + 1 |};
+  [%expect
+    {|
+    function
+      | x -> x
+      | y -> y + 1
+    |}]
+;;
+
+let%expect_test _ =
+  parse_expr_exn {| function x -> x | y -> y |};
+  [%expect
+    {|
+    function
+      | x -> x
+      | y -> y
+    |}]
+;;
+
+let%expect_test _ =
+  print_end_parse_exn {| let f = function | x -> x | y -> y + 1 |};
+  [%expect
+    {|
+    let f = (function
+               | x -> x
+               | y -> y + 1)
+    |}]
+;;

@@ -140,6 +140,7 @@ let is_keyword = function
   | "type"
   | "and"
   | "of"
+  | "function"
   | "_" -> true
   | _ -> false
 ;;
@@ -439,6 +440,27 @@ let pack : dispatch =
     let* cases = many parse_case in
     return (ematch subject case cases)
   in
+  let function_sugar d =
+    let parse_case =
+      let* () = ws <* char '|' in
+      let* p = pattern in
+      let* () = ws <* string "->" in
+      let* e = d.expr_tuple d in
+      return (p, e)
+    in
+    let first =
+      parse_case
+      <|>
+      let* p = pattern in
+      let* () = ws *> string "->" *> ws in
+      let* e = d.expr_tuple d in
+      return (p, e)
+    in
+    let* () = keyword "function" in
+    let* case = first in
+    let* cases = many parse_case in
+    return (efunction case cases)
+  in
   let array_or_var_sugar d =
     let* v =
       var_name
@@ -506,6 +528,7 @@ let pack : dispatch =
              <|> return @@ eapp (evar "array_get") [ evar v; econst (const_int i) ])
              <|> return (evar v))
         <|> match_case_sugar d
+        <|> function_sugar d
         <|> fun_sugar d
         <|> ite_sugar d
         <|> letdef_sugar d)
@@ -524,6 +547,7 @@ let pack : dispatch =
     then constructor_name >>= fun c -> return (EConstruct (c, []))
     else
       fun_sugar d
+      <|> function_sugar d
       <|> array_or_var_sugar d
       <|> (var_name >>= fun s -> return (evar s))
       <|> fail "atomic"
@@ -553,6 +577,7 @@ let pack : dispatch =
         letdef_sugar d
         <|> ite_sugar d
         <|> match_case_sugar d
+        <|> function_sugar d
         <|> (many (ws *> (atomic d <|> parens (d.expr d)) <* ws)
              >>= function
              | [] -> fail "can't parse many expressions"

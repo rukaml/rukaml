@@ -776,6 +776,11 @@ let anf =
       EComplex (CAtom (ALam (Apat_unit, helper body k)))
     | TLam (pat, body, _) ->
       anf_pat pat ~kbefore:(fun name e -> elam name e) (fun _pat -> helper body k)
+    | TFunction ((case, cases), ty) ->
+      let x_ident = gensym_id ~prefix:"fn" () in
+      let scrutinee = Typedtree.TVar ("x", x_ident, Typedtree.User, ty) in
+      let body = on_matching helper scrutinee (case :: cases) k in
+      EComplex (CAtom (ALam (Apat_var x_ident, body)))
     | TLet (flag, Tpat_var name, _typ, TLam (Tpat_var vname, body, _), wher) ->
       ELet
         ( flag

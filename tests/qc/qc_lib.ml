@@ -87,6 +87,7 @@ type expr = Frontend.Parsetree.expr =
   | EConstruct of (string[@gen uname]) * expr list
   | EMatch of expr * (pattern * expr) list1
     (* [@with list := (list [@gen short_list (gen_expr_sized (n / 3))])] *)
+  | EFunction of (pattern * expr) list1
 [@@deriving qcheck]
 
 let rec shrink_expr =

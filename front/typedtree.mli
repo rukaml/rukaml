@@ -95,6 +95,7 @@ type expr =
   | TLet of Parsetree.rec_flag * pattern * scheme * expr * expr
   (** let rec? .. = ... in ... *)
   | TMatch of expr * (pattern * expr) Parsetree.list1 * ty
+  | TFunction of (pattern * expr) Parsetree.list1 * ty (** function | p1 -> e1 | ... *)
   | TConstruct of Ident.t * expr list * ty
   | TFormat of string * ty
 
