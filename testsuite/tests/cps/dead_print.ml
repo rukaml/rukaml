@@ -1,6 +1,6 @@
 (*
 test
-  (targets rv32 (rv64 promote))
+  (targets llvm rv32 (rv64 promote))
   (flags () (--cps) (--cps --caa))
   (run
     (stdout

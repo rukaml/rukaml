@@ -1,6 +1,6 @@
 (*
   test
-  (targets rv64)
+  (targets llvm rv64)
   (run (stdout "-8"))
 *)
 

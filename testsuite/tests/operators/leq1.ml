@@ -1,6 +1,6 @@
 (*
 test
-  (targets rv32 rv64)
+  (targets llvm rv32 rv64)
   (run (stdout "rukaml_print_int 1"))
 *)
 

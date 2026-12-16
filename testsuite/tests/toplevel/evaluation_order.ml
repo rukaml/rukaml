@@ -1,6 +1,6 @@
 (*
    test
-  (targets amd64)
+  (targets llvm amd64)
   (run (stdout "123456789abc"))
 *)
 

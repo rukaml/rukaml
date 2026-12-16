@@ -1,6 +1,6 @@
 (*
 test
-  (targets rv32 amd64)
+  (targets llvm rv32 amd64)
   (run (exit 1) (stdout "Match failure"))
 *)
 

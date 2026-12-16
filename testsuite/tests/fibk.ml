@@ -1,6 +1,6 @@
 (*
 test
-  (targets rv32 rv64)
+  (targets llvm rv32 rv64)
   (flags () (--cps) (--cps --caa))
   (run (stdout "rukaml_print_int 8"))
 *)

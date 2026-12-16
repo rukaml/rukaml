@@ -1,6 +1,6 @@
 (*
    test
-  (targets (anf promote) rv32  amd64 rv64)
+  (targets llvm (anf promote) rv32  amd64 rv64)
   (run (stdout "tests passed"))
 *)
 

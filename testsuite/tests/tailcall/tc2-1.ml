@@ -1,6 +1,6 @@
 (*
 test
-  (targets rv64 amd64)
+  (targets llvm rv64 amd64)
   (run (stdout "rukaml_print_int 81"))
 *)
 

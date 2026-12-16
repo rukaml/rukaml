@@ -1,6 +1,6 @@
 (*
 test
-  (targets rv32 (rv64 promote) (amd64 promote))
+  (targets llvm rv32 (rv64 promote) (amd64 promote))
   (run (stdout "rukaml_print_int 3"))
 
 *)
