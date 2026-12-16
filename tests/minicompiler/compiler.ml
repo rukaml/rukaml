@@ -575,11 +575,11 @@ let comp_spec =
 
 let logical_spec = [ ("&&", Pbinop_and); ("||", Pbinop_or) ]
 
-let rec parse_expr_atom parse_expr pos =
+let rec parse_expr_atom pos =
   let pos = ws_exn pos in
 
   if lookahead (fun c -> c = '(') pos (* "(" <expr> ")" *) then
-    parens parse_expr pos
+    parens parse_expression pos
   else if lookahead is_digit pos (* "(" <number> ")" *) then
     map
       (take_while1_string is_digit)
@@ -597,34 +597,33 @@ let rec parse_expr_atom parse_expr pos =
                 drop_left rparen (return (Pexpr_call (fname, []))) pos
               else
                 bind
-                  (drop_right (comma_separated parse_expr) (skip_ws rparen))
+                  (drop_right
+                     (comma_separated parse_expression)
+                     (skip_ws rparen))
                   (fun es -> return (Pexpr_call (fname, es)))
                   pos)
             pos
         else return (Pexpr_var fname) pos)
       pos
 
-and parse_expr_binop parse_expr =
-  let parse_mul_div =
-    make_binop_level (parse_expr_atom parse_expr) mul_div_spec
-  in
+and parse_expr_binop eta =
+  let parse_mul_div = make_binop_level parse_expr_atom mul_div_spec in
   let parse_add_sub = make_binop_level parse_mul_div add_sub_spec in
   let parse_comp = make_binop_level parse_add_sub comp_spec in
   let parse_logical = make_binop_level parse_comp logical_spec in
-  parse_logical
+  parse_logical eta
 
-and parse_expr_tern parse_expr pos =
+and parse_expr_tern pos =
   let pos = ws_exn pos in
-  bind
-    (parse_expr_binop parse_expr)
+  bind parse_expr_binop
     (fun c pos ->
       let pos = ws_exn pos in
       if lookahead (fun c -> c = '?') pos then
         drop_left (char '?')
-          (bind parse_expr (fun t ->
+          (bind parse_expression (fun t ->
                drop_left
                  (skip_ws (char ':'))
-                 (bind parse_expr (fun e -> return (Pexpr_tern (c, t, e))))))
+                 (bind parse_expression (fun e -> return (Pexpr_tern (c, t, e))))))
           pos
       else return c pos)
     pos
@@ -636,8 +635,7 @@ and parse_expr_assign pos =
          drop_left
            (skip_ws (char '='))
            (bind parse_expression (fun rhs -> return (Pexpr_assign (v, rhs))))))
-    (parse_expr_tern parse_expression)
-    pos
+    parse_expr_tern pos
 
 and parse_expression state = parse_expr_assign state
 
