@@ -31,6 +31,7 @@ type expr =
   | ELet of rec_flag * pattern * expr * expr
   | EConstruct of string * expr list
   | EMatch of expr * (pattern * expr) list1
+  | EFunction of (pattern * expr) list1 (** function | p1 -> e1 | p2 -> e2 *)
 [@@deriving show { with_path = false }]
 
 and 'a list1 = 'a * 'a list [@@deriving show { with_path = false }]
@@ -47,6 +48,7 @@ let elam v body = ELam (v, body)
 let eapp1 f x = EApp (f, x)
 let etuple a b xs = ETuple (a, b, xs)
 let ematch e pe pes = EMatch (e, (pe, pes))
+let efunction pe pes = EFunction (pe, pes)
 let econstruct name args = EConstruct (name, args)
 let pconstruct name args = PConstruct (name, args)
 let earray xs = EArray xs
@@ -133,6 +135,7 @@ type expr_mapper =
   ; elet : expr_mapper -> rec_flag -> pattern -> expr -> expr -> expr
   ; econstruct : expr_mapper -> string -> expr list -> expr
   ; ematch : expr_mapper -> expr -> (pattern * expr) list1 -> expr
+  ; efunction : expr_mapper -> (pattern * expr) list1 -> expr
   ; expr : expr_mapper -> expr -> expr
   }
 
@@ -155,6 +158,10 @@ let default_mapper =
       (fun self scru (h, tl) ->
         let f (p, e1) = p, self.expr self e1 in
         ematch (self.expr self scru) (f h) (List.map f tl))
+  ; efunction =
+      (fun self (h, tl) ->
+        let f (p, e1) = p, self.expr self e1 in
+        efunction (f h) (List.map f tl))
   ; expr =
       (fun self -> function
          | EUnit -> EUnit
@@ -167,6 +174,7 @@ let default_mapper =
          | ETuple (a, b, cs) -> self.etuple self a b cs
          | ELet (flg, p, b, wher) -> self.elet self flg p b wher
          | EConstruct (s, args) -> self.econstruct self s args
-         | EMatch (scru, pats) -> self.ematch self scru pats)
+         | EMatch (scru, pats) -> self.ematch self scru pats
+         | EFunction pats -> self.efunction self pats)
   }
 ;;
