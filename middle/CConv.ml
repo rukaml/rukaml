@@ -499,14 +499,76 @@ let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
     in
     (* List.rev_map (fun vb -> Parsetree.Pstr_value (vb, [])) (List.concat other_vbs)
     @ [ Parsetree.pstr_value_of_vbs rec_vbs ] *)
+    let all_lifted = List.concat other_vbs in
+    (* Compute the set of names that must stay in the recursive group.
+       A lifted lambda must stay if it references any name in the group
+       (original mutual names OR another lifted lambda that also stays). *)
+    let in_group =
+      let lifted_arr = Array.of_list all_lifted in
+      let n = Array.length lifted_arr in
+      let names_arr =
+        Array.map
+          (function
+            | _, (Parsetree.PVar nm, _) -> nm
+            | _ -> "")
+          lifted_arr
+      in
+      let exprs_arr = Array.map (fun (_, (_, e)) -> e) lifted_arr in
+      let stay = Array.make n false in
+      let name_to_idx = Hashtbl.create n in
+      for i = 0 to n - 1 do
+        if names_arr.(i) <> "" then Hashtbl.replace name_to_idx names_arr.(i) i
+      done;
+      let rec fixpoint () =
+        let changed = ref false in
+        for i = 0 to n - 1 do
+          if not stay.(i)
+          then (
+            let refs_group =
+              does_use_bad_names bad_names exprs_arr.(i)
+              || let exception Found in
+                 let iter =
+                   { Parsetree.default_mapper with
+                     evar =
+                       (fun _ name ->
+                         match Hashtbl.find_opt name_to_idx name with
+                         | Some j when stay.(j) -> raise Found
+                         | _ -> EVar name)
+                   }
+                 in
+                 try
+                   let _ = iter.expr iter exprs_arr.(i) in
+                   false
+                 with
+                 | Found -> true
+            in
+            if refs_group
+            then (
+              stay.(i) <- true;
+              changed := true))
+        done;
+        !changed
+      in
+      let () =
+        while fixpoint () do
+          ()
+        done
+      in
+      SS.union
+        bad_names
+        (SS.of_list
+           (List.init n (fun i -> i)
+            |> List.filter (fun i -> stay.(i))
+            |> List.map (fun i -> names_arr.(i))))
+    in
     let rec_vbs, other_vbs =
       List.fold_left
         (fun (acc_vb, acc_other) (flg, ((p, e) as vb)) ->
-           if does_use_bad_names bad_names e
+           if does_use_bad_names in_group e
            then (flg, vb) :: acc_vb, acc_other
            else acc_vb, (flg, vb) :: acc_other)
         (List.rev rec_vbs, [])
-        (List.concat other_vbs)
+        all_lifted
     in
     if Base.List.is_empty other_vbs
     then [ Parsetree.pstr_value_of_vbs flg (List.map snd rec_vbs) ]
