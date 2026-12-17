@@ -509,6 +509,30 @@ let helper_vb1 ?(standart_globals = standart_globals)
   let simplify_rec_vb (flg, x) = flg, simplify_vb x in
   fun flg vb ->
     match flg, vb with
+    | is_rec, ((PVar v as pat), (EFunction _ as root)) ->
+      log "%s %d, is_rec = %a, name = %S (EFunction)" __FUNCTION__ __LINE__ pp_rec_flag is_rec v;
+      let enriched_globals = standart_globals |> String_set.add v in
+      let conv_case (patt, expr) =
+        let case_env = SS.union enriched_globals (vars_from_pattern patt) in
+        let* expr = helper case_env expr in
+        return (patt, expr)
+      in
+      let case, cases = match root with EFunction c -> c | _ -> assert false in
+      let compute =
+        let* case = conv_case case in
+        let* cases =
+          Base.List.fold
+            ~f:(fun acc c ->
+              let* acc = acc in
+              let* c = conv_case c in
+              return (c :: acc))
+            ~init:(return [])
+            cases
+        in
+        return (efunction case (List.rev cases))
+      in
+      let saved, converted = Monads.Store.run compute [] in
+      (is_rec, (pat, converted)), saved
     | is_rec, ((PVar v as pat), root) ->
       log "%s %d, is_rec = %a, name = %S" __FUNCTION__ __LINE__ pp_rec_flag is_rec v;
       let args, rhs = group_lams root in
