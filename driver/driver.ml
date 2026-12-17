@@ -76,6 +76,7 @@ module Compiler = struct
     let rec merge acc : _ * (rec_flag * pattern * expr) list -> _ = function
       | [], [] -> List.rev acc
       | Pstr_type td :: rest, macps_vbs -> merge (Pstr_type td :: acc) (rest, macps_vbs)
+      | (Pstr_external _ as ext) :: rest, macps_vbs -> merge (ext :: acc) (rest, macps_vbs)
       | Pstr_value (_, _, []) :: rest, (flg, p, e) :: macps_vbs ->
         merge (Pstr_value (flg, (p, e), []) :: acc) (rest, macps_vbs)
       | [], _ :: _ | Pstr_value _ :: _, [] -> assert false
@@ -83,6 +84,18 @@ module Compiler = struct
     in
     let stru = merge [] (stru, vbs) in
     k (Parsetree stru)
+  ;;
+
+  (** Collect the names of all [external] declarations in a structure.
+      Externals are globals: they must not be captured by closure conversion.
+      CConv runs before the inferencer, so we pre-scan the structure for
+      [external] items and add their names to the global set. *)
+  let collect_external_names =
+    List.fold_left
+      (fun acc -> function
+         | Parsetree.Pstr_external (name, _, _) -> CConv.String_set.add name acc
+         | _ -> acc)
+      CConv.standart_globals
   ;;
 
   (** Perform closure conversion *)
@@ -101,31 +114,17 @@ module Compiler = struct
       List.fold_left
         (fun acc -> function
            | Parsetree.Pstr_value (_, vb1, vbs) -> collect_globals ~init:acc (vb1 :: vbs)
-           | Pstr_type _ -> acc)
+           | Pstr_type _ -> acc
+           | Pstr_external _ -> acc)
         init
     in
-    let f = function
-      | Error _ as e -> fun _ -> e
-      | Ok (globals, acc) ->
-        (function
-          | Parsetree.Pstr_value (flg, vb, []) ->
-            let stru = CConv.value_binding ~standart_globals:globals flg vb in
-            let globals = collect_globals ~init:globals (List.map snd stru) in
-            Ok
-              ( globals
-              , List.append
-                  acc
-                  (List.map (fun (flg, vb) -> Parsetree.Pstr_value (flg, vb, [])) stru) )
-          | Pstr_value (flg, vb1, vbs) ->
-            (match CConv.value_bindings ~standart_globals:globals flg vb1 vbs with
-             | Error _ as e -> e
-             | Ok stru ->
-               let globals = collect_globals_in_stru ~init:globals stru in
-               Ok (globals, List.append acc stru))
-          | Parsetree.Pstr_type _ as td -> Ok (globals, List.append acc [ td ]))
+          | Parsetree.Pstr_type _ as td -> Ok (globals, List.append acc [ td ])
+          | Parsetree.Pstr_external _ as ext -> Ok (globals, List.append acc [ ext ]))
     in
     fun (Parsetree stru) ->
-      match ListLabels.fold_left stru ~init:(Ok (CConv.standart_globals, [])) ~f with
+      match
+        ListLabels.fold_left stru ~init:(Ok (collect_external_names stru, [])) ~f
+      with
       | Ok (_, stru) -> k (Parsetree stru)
       | Error err -> error "cconv error: %a" CConv.pp_error err
   ;;
@@ -343,6 +342,7 @@ let hack = function
 let () =
   let inp_path = ref None in
   let out_path = ref None in
+  let prelude_path = ref None in
   let target = ref "" in
   let cps = ref false in
   let caa = ref false in
@@ -357,6 +357,9 @@ let () =
     ; "--cps", Set cps, " enable cps conversion"
     ; "--caa", Set caa, " enable call arity analysis"
     ; "--rename-main", Bool (fun b -> RV64_impl.rename_main := b), " "
+    ; ( "--prelude"
+      , String (fun s -> prelude_path := Some s)
+      , " prepend this file's contents to the input before compiling" )
     ; ( "--opt"
       , String (fun s -> opt_passes := s :: !opt_passes)
       , " JIT pass: online|profile|devirt|specialize|o2|tier0" )
@@ -369,9 +372,14 @@ let () =
   parse args (fun s -> inp_path := Some s) "rukaml";
   hack !target;
   let text =
-    match !inp_path with
-    | Some path -> In_channel.with_file path ~f:In_channel.input_all
-    | None -> In_channel.input_all stdin
+    let input_text =
+      match !inp_path with
+      | Some path -> In_channel.with_file path ~f:In_channel.input_all
+      | None -> In_channel.input_all stdin
+    in
+    match !prelude_path with
+    | Some path -> In_channel.with_file path ~f:In_channel.input_all ^ "\n" ^ input_text
+    | None -> input_text
   in
   let params =
     Target.

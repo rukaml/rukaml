@@ -141,6 +141,7 @@ let is_keyword = function
   | "and"
   | "of"
   | "function"
+  | "external"
   | "_" -> true
   | _ -> false
 ;;
@@ -763,6 +764,27 @@ let type_declaration =
   return (frst, rest)
 ;;
 
+let string_literal =
+  quotes
+    (many
+       (choice
+          [ (any_char_except [ '"'; '\\' ] >>| fun ch -> String.make 1 ch)
+          ; escape_seq >>| String.make 1
+          ; string_continuation *> return ""
+          ]))
+  >>| String.concat ""
+;;
+
+let external_declaration =
+  let* () = ws <* keyword "external" in
+  let* name = ws *> var_name in
+  let* () = ws <* char ':' in
+  let* ty = ws *> core_type_alias in
+  let* () = ws <* char '=' in
+  let* sym = ws *> string_literal in
+  return (name, ty, sym)
+;;
+
 let value_binding = letstar_def (pack.expr pack) <|> letdef (pack.expr pack) <* ws
 
 let value_bindings =
@@ -780,6 +802,7 @@ let tracing_many1 (f : structure_item t) =
       Format.fprintf ppf "let %a %a" pp_rec_flag flg pp_pattern pat
     | Parsetree.Pstr_value _ -> failwith "not impelemented"
     | Pstr_type (h, _) -> Format.fprintf ppf "type %s" h.pty_name
+    | Pstr_external (name, _, sym) -> Format.fprintf ppf "external %s = \"%s\"" name sym
   in
   let* head = f in
   let counterN = ref 1 in
@@ -812,6 +835,7 @@ let structure =
     (value_bindings
      >>| (fun (flg, h, tl) -> Pstr_value (flg, h, tl))
      <|> (type_declaration >>| fun td -> Pstr_type td)
+     <|> (external_declaration >>| fun (name, ty, sym) -> Pstr_external (name, ty, sym))
      <* skip_separator)
 ;;
 

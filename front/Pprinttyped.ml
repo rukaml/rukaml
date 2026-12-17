@@ -279,6 +279,8 @@ let iter_idents = Ident.Ident_map.iter_idents
 
 let pp_stru_item ppf = function
   | Tstr_type td -> pp_td_hum ppf td
+  | Tstr_external (name, ty, sym) ->
+    fprintf ppf "external %s : %a = \"%s\"" name (pp_typ_hum ~parens:false) ty sym
   | Tstr_value vb ->
     pp_vb_hum
       (function
