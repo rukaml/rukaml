@@ -14,8 +14,8 @@
   }
   
   GC statistics
-  Total allocations: 30670(words)
-  Currently allocated: 30670(words)
+  Total allocations: 35743(words)
+  Currently allocated: 35743(words)
   Current bank: 0
   int gcd(int a, int b) {
     if ((a == 0)) {
@@ -29,8 +29,8 @@
     return gcd(a, (b - a));
   }
   GC statistics
-  Total allocations: 32004(words)
-  Currently allocated: 32004(words)
+  Total allocations: 37077(words)
+  Currently allocated: 37077(words)
   Current bank: 0
 
 
@@ -57,8 +57,8 @@
   }
   
   GC statistics
-  Total allocations: 30669(words)
-  Currently allocated: 30669(words)
+  Total allocations: 35742(words)
+  Currently allocated: 35742(words)
   Current bank: 0
   .global gcd
   .text
@@ -175,7 +175,7 @@
   m[46] = (0x81u << 16) + 0x113u;  /* 52:   addi sp, sp, 8 */
   m[47] = (0x0u << 16) + 0x8067u;  /* 53:   ret */
   GC statistics
-  Total allocations: 45897(words)
-  Currently allocated: 45897(words)
+  Total allocations: 50970(words)
+  Currently allocated: 50970(words)
   Current bank: 0
 

@@ -14,8 +14,8 @@ $ chmod +w program.c
   
   
   GC statistics
-  Total allocations: 16128(words)
-  Currently allocated: 16128(words)
+  Total allocations: 19049(words)
+  Currently allocated: 19049(words)
   Current bank: 0
   int m91(int n) {
     if ((100 < n)) {
@@ -25,8 +25,8 @@ $ chmod +w program.c
     return m91(m91((n + 11)));
   }
   GC statistics
-  Total allocations: 16868(words)
-  Currently allocated: 16868(words)
+  Total allocations: 19789(words)
+  Currently allocated: 19789(words)
   Current bank: 0
 
 
@@ -48,8 +48,8 @@ $ chmod +w program.c
   
   
   GC statistics
-  Total allocations: 16127(words)
-  Currently allocated: 16127(words)
+  Total allocations: 19048(words)
+  Currently allocated: 19048(words)
   Current bank: 0
   .global m91
   .text
@@ -134,7 +134,7 @@ $ chmod +w program.c
   m[33] = (0x81u << 16) + 0x113u;  /* 37:   addi sp, sp, 8 */
   m[34] = (0x0u << 16) + 0x8067u;  /* 38:   ret */
   GC statistics
-  Total allocations: 26683(words)
-  Currently allocated: 26683(words)
+  Total allocations: 29604(words)
+  Currently allocated: 29604(words)
   Current bank: 0
 

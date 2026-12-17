@@ -12,11 +12,11 @@ $ cat ../../run_rv32
   
   
   GC statistics
-  Total allocations: 1427(words)
-  Currently allocated: 1427(words)
+  Total allocations: 1558(words)
+  Currently allocated: 1558(words)
   Current bank: 0
   parsing failed: can not parse many program items (failed at ~3 line)
   GC statistics
-  Total allocations: 1444(words)
-  Currently allocated: 1444(words)
+  Total allocations: 1575(words)
+  Currently allocated: 1575(words)
   Current bank: 0
