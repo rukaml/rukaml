@@ -881,7 +881,7 @@ let infer env table expr =
       | ELetStar (pat, e, body) ->
         let state = clean_state state in
         let* e_ty, e = helper env state e in
-        let* (letstar_scheme, _) = lookup_scheme_by_string "let_star" env in
+        let* letstar_scheme, _ = lookup_scheme_by_string "let_star" env in
         let* letstar_ty = instantiate ~level:!current_level letstar_scheme in
         let letstar_ty = elim table letstar_ty in
         let* m_ty, cont_ty =

@@ -44,8 +44,7 @@ let simplify =
       ematch (helper e) (p1, helper e1) (List.map (fun (p, e) -> p, helper e) pes)
     | EFunction ((p1, e1), pes) ->
       efunction (p1, helper e1) (List.map (fun (p, e) -> p, helper e) pes)
-    | ELetStar (pat, e, body) ->
-      helper (eapp (evar "let_star") [ e; elam pat body ])
+    | ELetStar (pat, e, body) -> helper (eapp (evar "let_star") [ e; elam pat body ])
   in
   helper
 ;;
@@ -151,8 +150,7 @@ let rec subst x ~by:v =
       elet ~isrec pat rhs' wher'
     | ELet (_, PConstruct _, _, _) | ELet (_, PConst _, _, _) ->
       failwith "not implemented 7"
-    | ELetStar (pat, e, body) ->
-      helper (eapp (evar "let_star") [ e; elam pat body ])
+    | ELetStar (pat, e, body) -> helper (eapp (evar "let_star") [ e; elam pat body ])
   in
   helper
 ;;
@@ -518,14 +516,24 @@ let helper_vb1 ?(standart_globals = standart_globals)
   fun flg vb ->
     match flg, vb with
     | is_rec, ((PVar v as pat), (EFunction _ as root)) ->
-      log "%s %d, is_rec = %a, name = %S (EFunction)" __FUNCTION__ __LINE__ pp_rec_flag is_rec v;
+      log
+        "%s %d, is_rec = %a, name = %S (EFunction)"
+        __FUNCTION__
+        __LINE__
+        pp_rec_flag
+        is_rec
+        v;
       let enriched_globals = standart_globals |> String_set.add v in
       let conv_case (patt, expr) =
         let case_env = SS.union enriched_globals (vars_from_pattern patt) in
         let* expr = helper case_env expr in
         return (patt, expr)
       in
-      let case, cases = match root with EFunction c -> c | _ -> assert false in
+      let case, cases =
+        match root with
+        | EFunction c -> c
+        | _ -> assert false
+      in
       let compute =
         let* case = conv_case case in
         let* cases =

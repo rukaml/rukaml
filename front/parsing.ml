@@ -763,11 +763,11 @@ let type_declaration =
   return (frst, rest)
 ;;
 
-let value_binding = (letstar_def (pack.expr pack) <|> letdef (pack.expr pack)) <* ws
+let value_binding = letstar_def (pack.expr pack) <|> letdef (pack.expr pack) <* ws
 
 let value_bindings =
   let rhs = pack.expr pack in
-  let* flg, v1, b1 = (letstar_def rhs <|> letdef rhs) <* ws in
+  let* flg, v1, b1 = letstar_def rhs <|> letdef rhs <* ws in
   let* tl = many (letdef_gen (keyword "and" *> ws) rhs) in
   return (flg, (v1, b1), List.map (fun (_, b, c) -> b, c) tl)
 ;;

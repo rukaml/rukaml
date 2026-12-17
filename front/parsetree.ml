@@ -165,8 +165,7 @@ let default_mapper =
       (fun self (h, tl) ->
         let f (p, e1) = p, self.expr self e1 in
         efunction (f h) (List.map f tl))
-  ; eletstar =
-      (fun self p b wher -> eletstar p (self.expr self b) (self.expr self wher))
+  ; eletstar = (fun self p b wher -> eletstar p (self.expr self b) (self.expr self wher))
   ; expr =
       (fun self -> function
          | EUnit -> EUnit
