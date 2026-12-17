@@ -76,6 +76,7 @@ module Compiler = struct
     let rec merge acc : _ * (rec_flag * pattern * expr) list -> _ = function
       | [], [] -> List.rev acc
       | Pstr_type td :: rest, macps_vbs -> merge (Pstr_type td :: acc) (rest, macps_vbs)
+      | (Pstr_external _ as ext) :: rest, macps_vbs -> merge (ext :: acc) (rest, macps_vbs)
       | Pstr_value (_, _, []) :: rest, (flg, p, e) :: macps_vbs ->
         merge (Pstr_value (flg, (p, e), []) :: acc) (rest, macps_vbs)
       | [], _ :: _ | Pstr_value _ :: _, [] -> assert false
@@ -83,6 +84,18 @@ module Compiler = struct
     in
     let stru = merge [] (stru, vbs) in
     k (Parsetree stru)
+  ;;
+
+  (** Collect the names of all [external] declarations in a structure.
+      Externals are globals: they must not be captured by closure conversion.
+      CConv runs before the inferencer, so we pre-scan the structure for
+      [external] items and add their names to the global set. *)
+  let collect_external_names =
+    List.fold_left
+      (fun acc -> function
+         | Parsetree.Pstr_external (name, _, _) -> CConv.String_set.add name acc
+         | _ -> acc)
+      CConv.standart_globals
   ;;
 
   (** Perform closure conversion *)
@@ -101,7 +114,8 @@ module Compiler = struct
       List.fold_left
         (fun acc -> function
            | Parsetree.Pstr_value (_, vb1, vbs) -> collect_globals ~init:acc (vb1 :: vbs)
-           | Pstr_type _ -> acc)
+           | Pstr_type _ -> acc
+           | Pstr_external _ -> acc)
         init
     in
     let f (globals, acc) = function
@@ -117,9 +131,11 @@ module Compiler = struct
         let globals = collect_globals_in_stru ~init:globals stru in
         globals, List.append acc stru
       | Parsetree.Pstr_type _ as td -> globals, List.append acc [ td ]
+      | Parsetree.Pstr_external _ as ext -> globals, List.append acc [ ext ]
     in
     fun (Parsetree stru) ->
-      let _, stru = ListLabels.fold_left stru ~init:(CConv.standart_globals, []) ~f in
+      let globals = collect_external_names stru in
+      let _, stru = ListLabels.fold_left stru ~init:(globals, []) ~f in
       k (Parsetree stru)
   ;;
 
@@ -337,6 +353,7 @@ let hack = function
 let () =
   let inp_path = ref None in
   let out_path = ref None in
+  let prelude_path = ref None in
   let target = ref "" in
   let cps = ref false in
   let caa = ref false in
@@ -352,6 +369,9 @@ let () =
     ; "--cps", Set cps, " enable cps conversion"
     ; "--caa", Set caa, " enable call arity analysis"
     ; "--rename-main", Bool (fun b -> RV64_impl.rename_main := b), " "
+    ; ( "--prelude"
+      , String (fun s -> prelude_path := Some s)
+      , " prepend this file's contents to the input before compiling" )
     ; ( "--opt"
       , String (fun s -> opt_passes := s :: !opt_passes)
       , " JIT pass: online|profile|devirt|specialize|o2|tier0" )
@@ -364,9 +384,14 @@ let () =
   parse args (fun s -> inp_path := Some s) "rukaml";
   hack !target;
   let text =
-    match !inp_path with
-    | Some path -> In_channel.with_file path ~f:In_channel.input_all
-    | None -> In_channel.input_all stdin
+    let input_text =
+      match !inp_path with
+      | Some path -> In_channel.with_file path ~f:In_channel.input_all
+      | None -> In_channel.input_all stdin
+    in
+    match !prelude_path with
+    | Some path -> In_channel.with_file path ~f:In_channel.input_all ^ "\n" ^ input_text
+    | None -> input_text
   in
   let params =
     Target.

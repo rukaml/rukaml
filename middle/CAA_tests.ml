@@ -805,6 +805,7 @@ let fibk_with_main =
 let vbs_of_stru =
   List.map (function
     | Pstr_type _ -> assert false
+    | Pstr_external _ -> assert false
     | Pstr_value (flg, h, []) -> flg, fst h, snd h
     | Pstr_value (_, _, _ :: _) -> assert false)
 ;;

@@ -948,8 +948,6 @@ let start_env =
        ~argc:1
        "exit"
        (Scheme.scheme (Var_set.singleton 0) (tarrow int_typ (tv 0 ~level:1000)))
-  (* TODO: print_int *)
-  |> extend_builtin ~argc:1 "print" (Scheme.make_mono (tarrow int_typ unit_typ))
   |> extend_builtin ~argc:1 "char_code" (Scheme.make_mono (tarrow char_typ int_typ))
   (* ***** StdIO stuff *)
   (* |> extend_s "stdin" (Scheme.make_mono (array_typ char_typ))
@@ -1087,8 +1085,6 @@ let start_env =
        "substring"
        (Scheme.make_mono (string_typ @-> int_typ @-> int_typ @-> string_typ))
   (* GC stuff *)
-  |> extend_builtin ~argc:1 "gc_compact" (Scheme.make_mono (unit_typ @-> unit_typ))
-  |> extend_builtin ~argc:1 "gc_stats" (Scheme.make_mono (tarrow unit_typ unit_typ))
   |> extend_builtin ~argc:1 "closure_count" (Scheme.make_mono (tarrow unit_typ unit_typ))
   |> extend_builtin
        ~argc:1
@@ -1325,6 +1321,13 @@ let td ?(env = start_env) { Parsetree.pty_name; pty_params; pty_kind; pty_manife
   run comp
 ;;
 
+(** Count the top-level arrows of a type, i.e. its arity. *)
+let rec arity_of ty =
+  match ty.typ_desc with
+  | Arrow (_, b) -> 1 + arity_of b
+  | _ -> 0
+;;
+
 let structure_item ?(env = start_env) table pstru_item =
   let ( let* ) = Result.( >>= ) in
   let return = Result.return in
@@ -1335,6 +1338,24 @@ let structure_item ?(env = start_env) table pstru_item =
     return (env, Tstr_type stru_item)
   | Parsetree.Pstr_type (_, _ :: _) ->
     failwith "not implemented: 'and' chain of type declarations"
+  | Parsetree.Pstr_external (name, ty, sym) ->
+    let comp =
+      let ( let* ) = R.Syntax.( let* ) in
+      let return = R.return in
+      let* ty' = infer_core_type env Ident.String_map.empty ty in
+      let arity = arity_of ty' in
+      let scheme = Scheme.make_mono ty' in
+      let env =
+        Type_env.extend
+          ~varname:name
+          ~kind:(External (sym, arity))
+          (Ident.of_string name)
+          scheme
+          env
+      in
+      return (env, Tstr_external (name, ty', sym))
+    in
+    R.run comp
 ;;
 
 let structure ?(env = start_env) table stru =

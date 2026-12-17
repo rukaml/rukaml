@@ -94,6 +94,7 @@ let of_untyped_pattern =
 type def_kind =
   | User
   | Builtin of string * int
+  | External of string * int (** [ external name : ty = "c_symbol" ]: (c_symbol, arity) *)
 [@@deriving show { with_path = false }]
 
 type expr =
@@ -199,6 +200,7 @@ type structure_item =
   | Tstr_value of value_binding
   | Tstr_values of Parsetree.rec_flag * value_binding * value_binding list
   | Tstr_type of type_declaration
+  | Tstr_external of string * ty * string (** [ external name : ty = "c_symbol" ] *)
 
 type structure = structure_item list
 

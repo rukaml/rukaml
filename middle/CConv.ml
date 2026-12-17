@@ -192,7 +192,6 @@ let standart_globals =
   [ "+"; "-"; "<"; "*"; "/" ]
   @ [ "&&"; "||" ]
   @ [ "="; "<>"; ">"; ">="; "<"; "<=" ]
-  @ [ "print" ]
   @ [ "printf"; "fprintf"; "sprintf" ]
   @ [ "output_string" ]
   @ [ "stdin"; "stdout"; "open_in"; "open_out"; "close_in"; "close_out"; "end_of_input" ]
@@ -202,7 +201,6 @@ let standart_globals =
   @ [ "substring"; "string_nth"; "string_len"; "string_equal"; "string_of_char_list" ]
   @ [ "array_get"; "array_set"; "array_len"; "array_make" ]
   @ [ "char_code" ]
-  @ [ "gc_compact"; "gc_stats" ]
   @ [ "closure_count" ]
   @ [ "trace_rukaml_val" ]
   |> String_set.of_list
@@ -695,6 +693,7 @@ let structure_item ?(standart_globals = standart_globals) = function
     (* TODO: dynamic arrays *)
   | Parsetree.Pstr_value _ -> failwiths "not implemented %s %d" __FILE__ __LINE__
   | Parsetree.Pstr_type _ as td -> [ td ]
+  | Parsetree.Pstr_external _ as ext -> [ ext ]
 ;;
 
 let structure ?(standart_globals = standart_globals) stru =
@@ -727,9 +726,11 @@ let structure ?(standart_globals = standart_globals) stru =
             | Parsetree.Pstr_value (_, (Parsetree.PVar s, _), []) -> String_set.add s acc
             | Parsetree.Pstr_value (_, (Parsetree.PVar s, _), _) -> String_set.add s acc
             | Parsetree.Pstr_value (_, _, _) -> acc
-            | Parsetree.Pstr_type _ -> acc)
+            | Parsetree.Pstr_type _ -> acc
+            | Parsetree.Pstr_external _ -> acc)
         in
         new_glob, List.append ans new_strus
-      | Parsetree.Pstr_type _ as td -> glob, List.append ans [ td ])
+      | Parsetree.Pstr_type _ as td -> glob, List.append ans [ td ]
+      | Parsetree.Pstr_external _ as ext -> glob, List.append ans [ ext ])
   |> snd
 ;;

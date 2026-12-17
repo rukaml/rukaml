@@ -108,6 +108,8 @@ and core_type =
 type structure_item =
   | Pstr_value of rec_flag * value_binding * value_binding list (** [ let x = ... ] *)
   | Pstr_type of type_declaration list1 (** [ type x = ... ] *)
+  | Pstr_external of string * core_type * string
+  (** [ external name : ty = "c_symbol" ] *)
 [@@deriving show { with_path = false }]
 
 type structure = structure_item list [@@deriving show { with_path = false }]
@@ -125,6 +127,8 @@ let pstr_value_of_vbs flg vbs =
   | [] -> failwith "Bad argument of pstr_value_of_vbs"
   | h :: tl -> Pstr_value (flg, h, tl)
 ;;
+
+let pstr_external name ty sym = Pstr_external (name, ty, sym)
 
 type expr_mapper =
   { earray : expr_mapper -> expr list -> expr

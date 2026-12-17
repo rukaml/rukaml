@@ -803,6 +803,10 @@ let anf =
       k (APrimitive ("=", 2))
     | TVar (_, name, User, _) -> k (AVar name)
     | TVar (_, _, Builtin (_name, _arity), _) -> k (APrimitive (_name, _arity))
+    | TVar (name, _, External (_sym, arity), _) ->
+      (* Phase 1: flow into the existing name-keyed backend cases, so use the
+         ML name (not the C symbol). The symbol is carried for Phase 2. *)
+      k (APrimitive (name, arity))
     | TUnit -> k (AConst (PConst_int 0))
     | TTuple (ea, eb, es, _) ->
       helper ea (fun aimm ->
@@ -929,6 +933,7 @@ let anf_stru stru =
     match items with
     | [] -> List.concat (List.rev acc)
     | Tstr_type _ :: xs -> aux xs acc
+    | Tstr_external _ :: xs -> aux xs acc
     | Tstr_value vb :: xs -> aux xs (anf_stru_item vb :: acc)
     | Tstr_values (_flg, h, tl) :: xs ->
       let interim =

@@ -472,6 +472,8 @@ let pp_structure_item ppf = function
   | Parsetree.Pstr_value (flg, vb, []) -> pp_value_binding flg ppf vb
   | Parsetree.Pstr_value (flg, h, tl) -> pp_value_bindings flg ppf (h :: tl)
   | Parsetree.Pstr_type tds -> pp_type_declaration ppf tds
+  | Parsetree.Pstr_external (name, ty, sym) ->
+    fprintf ppf "external %s : %a = \"%s\"" name (pp_core_type ~pars:false) ty sym
 ;;
 
 let pp_stru ppf vbs =
