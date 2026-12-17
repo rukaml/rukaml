@@ -18,6 +18,19 @@
   (system "%{read:../../cc_amd64} -c %{src} -o %{target}")))
 
 (rule
+ (target ocaml_gc.a)
+ (enabled_if
+  (and
+   (= %{architecture} amd64)
+   (not
+    (= none %{read:../../cc_amd64}))))
+ (deps
+  (source_tree ocaml_gc)
+  build_ocaml_gc.sh)
+ (action
+  (run ./build_ocaml_gc.sh %{read:../../cc_amd64} %{target})))
+
+(rule
  (target stdlib_cunit.exe)
  (enabled_if
   (and
