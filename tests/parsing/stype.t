@@ -235,12 +235,12 @@
   $ cat << EOF | ./run.exe -stru -
   > type ''a my_list = ''a list
   > EOF
-  Error: : no more choices
+  Error: : string
 
   $ cat << EOF | ./run.exe -stru -
   > type '_a my_list = '_a list
   > EOF
-  Error: : no more choices
+  Error: : string
 
   $ cat << EOF | ./run.exe -stru -
   > type foo =
