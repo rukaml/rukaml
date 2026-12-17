@@ -212,7 +212,7 @@ let preconv_chore ?(with_printing = false) (rec_flag, ptrn, e) k glob_vars free_
         helper_e e1 vars k2 free_vars
       in
       helper_p ptrn k1 vars
-    | EMatch _ | EConstruct _ | EFunction _ -> failwith "not implemented"
+    | EMatch _ | EConstruct _ | EFunction _ | ELetStar _ -> failwith "not implemented"
   in
   match rec_flag with
   | Recursive ->
