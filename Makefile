@@ -53,6 +53,6 @@ coverage:
 	mkdir -p $(TEST_COV_D)
 	dune b @default @testsuite/all
 	BISECT_FILE=$(TEST_COV_D)/GT dune b @runtest @testsuite/runtest --no-print-directory \
-			--instrument-with bisect_ppx --force
+			--instrument-with bisect_ppx_ng --force
 	bisect-ppx-report html --coverage-path $(TEST_COV_D) #--expect src/
 	bisect-ppx-report summary --coverage-path $(TEST_COV_D) #--expect src/

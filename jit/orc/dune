@@ -17,4 +17,4 @@
  (c_library_flags
   (-lstdc++ -L%{read:../../llvm_libdir} -lLLVM-19))
  (instrumentation
-  (backend bisect_ppx)))
+  (backend bisect_ppx_ng)))

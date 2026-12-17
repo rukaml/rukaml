@@ -16,7 +16,7 @@
  (preprocess
   (pps ppx_deriving.show ppx_expect_nobase))
  (instrumentation
-  (backend bisect_ppx))
+  (backend bisect_ppx_ng))
  (inline_tests))
 
 (library
@@ -27,5 +27,5 @@
  (preprocess
   (pps ppx_expect_nobase))
  (instrumentation
-  (backend bisect_ppx))
+  (backend bisect_ppx_ng))
  (inline_tests))
