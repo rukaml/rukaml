@@ -185,6 +185,18 @@ let pp_expr =
       if pars
       then fprintf ppf "(@[<v 2>%a@])" pp_function ()
       else fprintf ppf "@[<v 2>%a@]" pp_function ()
+    | TLetStar (pat, rhs, wher, ty) ->
+      fprintf
+        ppf
+        "@[let* %a : %a = %a in@]@,%a"
+        pp_pat
+        pat
+        pp_typ
+        ty
+        expr_no
+        rhs
+        expr_no
+        wher
     | TConstruct (ident, [], _ty) -> fprintf ppf "%s" ident.hum_name
     | TConstruct (ident, [ arg ], _ty) ->
       fprintf ppf (if pars then "(%s %a)" else "%s %a") ident.hum_name expr arg

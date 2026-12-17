@@ -108,6 +108,7 @@ type expr =
   | TLet of Parsetree.rec_flag * pattern * scheme * expr * expr
   | TMatch of expr * (pattern * expr) Parsetree.list1 * ty
   | TFunction of (pattern * expr) Parsetree.list1 * ty
+  | TLetStar of pattern * expr * expr * ty
   | TConstruct of Ident.t * expr list * ty
   | TFormat of string * ty
 [@@deriving show { with_path = false }]
@@ -127,6 +128,7 @@ let rec type_of_expr = function
   | TApp (_, _, t)
   | TMatch (_, _, t)
   | TFunction (_, t)
+  | TLetStar (_, _, _, t)
   | TConstruct (_, _, t)
   | TFormat (_, t) -> t
 ;;
@@ -166,6 +168,8 @@ let compact_expr =
       TFunction
         ( ((p1, helper e1), List.map (fun (p, e) -> p, helper e) cases)
         , type_without_links ty )
+    | TLetStar (pat, e1, e2, ty) ->
+      TLetStar (pat, helper e1, helper e2, type_without_links ty)
     | TConstruct (ident, args, ty) ->
       TConstruct (ident, List.map helper args, type_without_links ty)
     | TFormat (s, ty) -> TFormat (s, type_without_links ty)
