@@ -287,6 +287,8 @@ let bind p f state =
   | Prez_error err -> Prez_error err
   | Prez_success (x, state2) -> f x state2
 
+let ( let* ) p f state = bind p f state
+
 let map p f state =
   match p state with
   | Prez_error err -> Prez_error err
@@ -504,8 +506,10 @@ let parse_identifier eta =
 let parse_type eta =
   choice
     [
-      bind (skip_ws (string "int")) (fun _ -> return Ptype_int);
-      bind (skip_ws (string "void")) (fun _ -> return Ptype_void);
+      (let* _ = skip_ws (string "int") in
+       return Ptype_int;
+       let* _ = skip_ws (string "void") in
+       return Ptype_void);
     ]
     eta
 
@@ -516,20 +520,19 @@ let make_binop_level expr_parser ops =
       (map expr_parser (fun right left -> Pexpr_binop (op_ctor, left, right)))
   in
   let level = choice (list_map make_parser ops) in
-  bind expr_parser (fun init ->
-      map (many level) (fun fs -> list_fold (fun acc f -> f acc) fs init))
+  let* init = expr_parser in
+  map (many level) (fun fs -> list_fold (fun acc f -> f acc) fs init)
 
 let parse_expr_call parse_expr =
-  bind (skip_ws parse_identifier) (fun fname ->
-      parens
-        (choice2
-           (* at least one arg *)
-           (bind parse_expr (fun e1 ->
-                bind
-                  (many (skip_ws (drop_left (char ',') parse_expr)))
-                  (fun es -> return (Pexpr_call (fname, e1 :: es)))))
-           (* no args *)
-           (return (Pexpr_call (fname, [])))))
+  let* fname = skip_ws parse_identifier in
+  parens
+    (choice2
+       (* at least one arg *)
+       (let* e1 = parse_expr in
+        let* es = many (skip_ws (drop_left (char ',') parse_expr)) in
+        return (Pexpr_call (fname, e1 :: es)))
+       (* no args *)
+       (return (Pexpr_call (fname, []))))
 
 let num_of_string_exn s =
   let rec loop s pos len acc =
@@ -619,10 +622,11 @@ and parse_expr_tern pos =
       let pos = ws_exn pos in
       if lookahead (fun c -> c = '?') pos then
         drop_left (char '?')
-          (bind parse_expression (fun t ->
-               drop_left
-                 (skip_ws (char ':'))
-                 (bind parse_expression (fun e -> return (Pexpr_tern (c, t, e))))))
+          (let* t = parse_expression in
+           drop_left
+             (skip_ws (char ':'))
+             (let* e = parse_expression in
+              return (Pexpr_tern (c, t, e))))
           pos
       else return c pos)
     pos
@@ -630,10 +634,11 @@ and parse_expr_tern pos =
 and parse_expr_assign pos =
   let pos = ws_exn pos in
   choice2
-    (bind (skip_ws parse_identifier) (fun v ->
-         drop_left
-           (skip_ws (char '='))
-           (bind parse_expression (fun rhs -> return (Pexpr_assign (v, rhs))))))
+    (let* v = skip_ws parse_identifier in
+     drop_left
+       (skip_ws (char '='))
+       (let* rhs = parse_expression in
+        return (Pexpr_assign (v, rhs))))
     parse_expr_tern pos
 
 and parse_expression state = parse_expr_assign state
@@ -641,27 +646,25 @@ and parse_expression state = parse_expr_assign state
 let parse_decl =
   let parse_single_var pos =
     let pos = ws_exn pos in
-    bind parse_identifier
-      (fun name ->
-        choice2
-          (drop_left
-             (skip_ws (char '='))
-             (map parse_expression (fun expr ->
-                  (* let () = output_string stdout "rhs parsed\n" in *)
-                  (name, Some expr))))
-          (return (name, None)))
+    (let* name = parse_identifier in
+     choice2
+       (drop_left
+          (skip_ws (char '='))
+          (map parse_expression (fun expr ->
+               (* let () = output_string stdout "rhs parsed\n" in *)
+               (name, Some expr))))
+       (return (name, None)))
       pos
   in
   fun pos ->
     let pos = ws_exn pos in
-    bind parse_type
-      (fun t ->
-        (* let () = output_string stdout "typ parsed\n" in *)
-        bind parse_single_var (fun v1 ->
-            (* let () = output_string stdout "single_var parsed\n" in *)
-            map
-              (many (drop_left (skip_ws (char ',')) parse_single_var))
-              (fun vs -> Pdecl_var (t, v1 :: vs))))
+    (let* t = parse_type in
+     (* let () = output_string stdout "typ parsed\n" in *)
+     let* v1 = parse_single_var in
+     (* let () = output_string stdout "single_var parsed\n" in *)
+     map
+       (many (drop_left (skip_ws (char ',')) parse_single_var))
+       (fun vs -> Pdecl_var (t, v1 :: vs)))
       pos
 
 let parse_stmt_return pos =
@@ -672,21 +675,22 @@ let parse_stmt_return pos =
       if lookahead (fun c -> c = ';') pos then
         drop_left (char ';') (return (Pstmt_return None)) pos
       else
-        (bind parse_expression (fun e ->
-             drop_left (skip_ws (char ';')) (return (Pstmt_return (Some e)))))
+        (let* e = parse_expression in
+         drop_left (skip_ws (char ';')) (return (Pstmt_return (Some e))))
           pos)
     pos
 
 let parse_stmt_ite parse_stmt pos =
   let pos = ws_exn pos in
   drop_left (string "if")
-    (bind (parens parse_expression) (fun c ->
-         bind parse_stmt (fun t ->
-             choice2
-               (drop_left
-                  (skip_ws (string "else"))
-                  (bind parse_stmt (fun e -> return (Pstmt_ite (c, t, Some e)))))
-               (return (Pstmt_ite (c, t, None))))))
+    (let* c = parens parse_expression in
+     let* t = parse_stmt in
+     choice2
+       (drop_left
+          (skip_ws (string "else"))
+          (let* e = parse_stmt in
+           return (Pstmt_ite (c, t, Some e))))
+       (return (Pstmt_ite (c, t, None))))
     pos
 
 let parse_stmt_for parse_stmt =
@@ -694,33 +698,32 @@ let parse_stmt_for parse_stmt =
   drop_left
     (skip_ws (string "for"))
     (drop_left (skip_ws lparen)
-       (bind (option parse_decl) (fun decl_opt ->
-            drop_left
-              (skip_ws (char ';'))
-              (bind (option parse_expression) (fun cond_opt ->
-                   drop_left
-                     (skip_ws (char ';'))
-                     (bind (option parse_expr_assign) (fun iter_opt ->
-                          drop_left (skip_ws rparen)
-                            (map
-                               (choice2
-                                  (map parse_stmt (fun body -> Some body))
-                                  (drop_left (skip_ws (char ';')) (return None)))
-                               (fun body_opt ->
-                                 Pstmt_for
-                                   (decl_opt, cond_opt, iter_opt, body_opt))))))))))
+       (let* decl_opt = option parse_decl in
+        drop_left
+          (skip_ws (char ';'))
+          (let* cond_opt = option parse_expression in
+           drop_left
+             (skip_ws (char ';'))
+             (let* iter_opt = option parse_expr_assign in
+              drop_left (skip_ws rparen)
+                (map
+                   (choice2
+                      (map parse_stmt (fun body -> Some body))
+                      (drop_left (skip_ws (char ';')) (return None)))
+                   (fun body_opt ->
+                     Pstmt_for (decl_opt, cond_opt, iter_opt, body_opt)))))))
 
 let parse_stmt_block parse_stmt =
   map (braces (many parse_stmt)) (fun stmts -> Pstmt_block stmts)
 
 let parse_stmt_decl pos =
-  bind parse_decl
-    (fun decl -> drop_left (skip_ws (char ';')) (return (Pstmt_decl decl)))
+  (let* decl = parse_decl in
+   drop_left (skip_ws (char ';')) (return (Pstmt_decl decl)))
     pos
 
 let parse_stmt_expr eta =
-  bind parse_expression
-    (fun e -> drop_left (skip_ws (char ';')) (return (Pstmt_expr e)))
+  (let* e = parse_expression in
+   drop_left (skip_ws (char ';')) (return (Pstmt_expr e)))
     eta
 
 let rec parse_statement state =
@@ -740,7 +743,9 @@ let parse_fun_param pos =
   match parse_type pos with
   | Prez_success (ty, pos) ->
       let pos = ws_exn pos in
-      bind parse_identifier (fun name -> return (ty, name)) pos
+      (let* name = parse_identifier in
+       return (ty, name))
+        pos
   | Prez_error e -> Prez_error e
 
 let parse_fun_params pos =
@@ -765,17 +770,15 @@ let parse_function pos =
   (* let () = printf "\ninside parse_function\n" in
   let () = trace_rukaml_val eta in *)
   let pos = ws_exn pos in
-  bind parse_type
-    (fun ty ->
-      (* let () = printf "ty parsed\n" in *)
-      bind (skip_ws parse_identifier) (fun name ->
-          (* let () = printf "%s\n" name in *)
-          bind parse_fun_params (fun params ->
-              bind parse_statement (fun body ->
-                  match body with
-                  | Pstmt_block stmts ->
-                      return (Pitem_function (name, ty, params, stmts))
-                  | _ -> fail (Perr_expected "function body")))))
+  (let* ty = parse_type in
+   (* let () = printf "ty parsed\n" in *)
+   let* name = skip_ws parse_identifier in
+   (* let () = printf "%s\n" name in *)
+   let* params = parse_fun_params in
+   let* body = parse_statement in
+   match body with
+   | Pstmt_block stmts -> return (Pitem_function (name, ty, params, stmts))
+   | _ -> fail (Perr_expected "function body"))
     pos
 
 let parse_program eta = many (skip_ws parse_function) eta
@@ -789,7 +792,6 @@ let pp_parsing_error oc err =
 (* codegen *)
 
 let wordsize = 4
-
 let sizeof_ctype = function Ptype_int -> wordsize | Ptype_void -> 0
 
 (* Machine *)
