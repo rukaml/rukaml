@@ -103,7 +103,7 @@ let make context builder module_ =
     let build_tag ?(name = "") v =
       Llvm.build_or
         (Llvm.build_shl v shift_const "" builder)
-        (Llvm.const_int i64_ty 1)
+        (Llvm.const_of_int64 i64_ty LLVM_repr.tag_bit true)
         name
         builder
     ;;
