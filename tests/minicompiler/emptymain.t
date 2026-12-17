@@ -6,10 +6,10 @@
   
   
   GC statistics
-  Total allocations: 1024(words)
-  Currently allocated: 1024(words)
+  Total allocations: 1102(words)
+  Currently allocated: 1102(words)
   Current bank: 0
   GC statistics
-  Total allocations: 1048(words)
-  Currently allocated: 1048(words)
+  Total allocations: 1126(words)
+  Currently allocated: 1126(words)
   Current bank: 0

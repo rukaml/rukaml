@@ -6,13 +6,13 @@
   void main(){}
   
   GC statistics
-  Total allocations: 1207(words)
-  Currently allocated: 1207(words)
+  Total allocations: 1338(words)
+  Currently allocated: 1338(words)
   Current bank: 0
   parsing failed: can not parse many program items (failed at ~2 line)
   GC statistics
-  Total allocations: 1224(words)
-  Currently allocated: 1224(words)
+  Total allocations: 1355(words)
+  Currently allocated: 1355(words)
   Current bank: 0
 
 
