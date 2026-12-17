@@ -360,6 +360,7 @@ let substitute ~where ident1 (rhs : c_expr) : expr =
     | AConst (PConst_bool false) -> AConst (PConst_int 0)
     | (APrimitive _ | AConst _ | AUnit) as i -> i
     | AArray is -> AArray (List.map helperi is)
+    | ALam (apat, e) -> ALam (apat, helper e)
     | AVar name when Ident.equal ident1 name ->
       (match rhs with
        | CAtom a -> a
@@ -368,9 +369,6 @@ let substitute ~where ident1 (rhs : c_expr) : expr =
          let _ = failwiths "not implemented %s %d" __FILE__ __LINE__ in
          AVar name)
     | AVar _ as i -> i
-    | i ->
-      Format.eprintf "%a\n%!" pp_a i;
-      failwiths "%s: unsupported case" __FUNCTION__
   in
   (* log "Substitute %a ~~> %a START" Ident.pp ident1 pp_c rhs; *)
   let ans = helper where in

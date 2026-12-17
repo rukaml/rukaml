@@ -56,7 +56,7 @@ let rec list_iter f ls =
       let () = f x in
       list_iter f xs
 
-let rec list_length ls = match ls with [] -> 0 | _ :: xs -> 1 + list_length xs
+let rec list_length = function [] -> 0 | _ :: xs -> 1 + list_length xs
 let is_lparen ch = ch = '('
 let is_rparen ch = ch = ')'
 let is_comma ch = ch = ','
@@ -127,8 +127,7 @@ type pprogram_item =
 
 type pprogram = pprogram_item list
 
-let is_cpp_keyword s =
-  match s with
+let is_cpp_keyword = function
   | "int" -> true
   | "void" -> true
   | "if" -> true
@@ -791,8 +790,7 @@ let pp_parsing_error oc err =
 
 let wordsize = 4
 
-let sizeof_ctype ptype =
-  match ptype with Ptype_int -> wordsize | Ptype_void -> 0
+let sizeof_ctype = function Ptype_int -> wordsize | Ptype_void -> 0
 
 (* Machine *)
 
