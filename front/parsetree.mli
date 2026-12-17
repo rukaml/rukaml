@@ -41,6 +41,7 @@ type expr =
   | EConstruct of string * expr list (** ConstructorName(expr1, ..., exprN) *)
   | EMatch of expr * (pattern * expr) list1 (** match expr with ... *)
   | EFunction of (pattern * expr) list1 (** function | p1 -> e1 | p2 -> e2 *)
+  | ELetStar of pattern * expr * expr (** let* p = e in body *)
 
 and 'a list1 = 'a * 'a list [@@deriving show { with_path = false }]
 
@@ -96,6 +97,7 @@ val econstruct : string -> expr list -> expr
 val pconstruct : string -> pattern list -> pattern
 val eapp1 : expr -> expr -> expr
 val elet : ?isrec:rec_flag -> pattern -> expr -> expr -> expr
+val eletstar : pattern -> expr -> expr -> expr
 val eite : expr -> expr -> expr -> expr
 val emul : expr -> expr -> expr
 val ediv : expr -> expr -> expr
@@ -131,6 +133,7 @@ type expr_mapper =
   ; econstruct : expr_mapper -> string -> expr list -> expr
   ; ematch : expr_mapper -> expr -> (pattern * expr) list1 -> expr
   ; efunction : expr_mapper -> (pattern * expr) list1 -> expr
+  ; eletstar : expr_mapper -> pattern -> expr -> expr -> expr
   ; expr : expr_mapper -> expr -> expr
   }
 

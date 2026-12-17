@@ -173,3 +173,27 @@ let%expect_test _ =
                | y -> y + 1)
     |}]
 ;;
+
+let%expect_test _ =
+  parse_expr_exn {| let* x = 42 in x |};
+  [%expect
+    {|
+    let* x = 42 in x
+    |}]
+;;
+
+let%expect_test _ =
+  parse_expr_exn {| let* x = 1 in let* y = x + 1 in y |};
+  [%expect
+    {|
+    let* x = 1 in let* y = (x + 1) in y
+    |}]
+;;
+
+let%expect_test _ =
+  test_stru {| let (let*) m f = m f |};
+  [%expect
+    {|
+    let let* m f = m f
+    |}]
+;;

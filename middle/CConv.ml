@@ -44,6 +44,8 @@ let simplify =
       ematch (helper e) (p1, helper e1) (List.map (fun (p, e) -> p, helper e) pes)
     | EFunction ((p1, e1), pes) ->
       efunction (p1, helper e1) (List.map (fun (p, e) -> p, helper e) pes)
+    | ELetStar (pat, e, body) ->
+      helper (eapp (evar "let_star") [ e; elam pat body ])
   in
   helper
 ;;
@@ -88,6 +90,8 @@ let free_vars_of_expr =
     | EFunction (pe1, pes) ->
       let aux acc (p, e) = SS.diff (helper acc e) (vars_from_pattern p) in
       List.fold_left aux acc (pe1 :: pes)
+    | ELetStar (pat, e, body) ->
+      SS.diff (helper (helper acc e) body) (vars_from_pattern pat)
   in
   helper String_set.empty
 ;;
@@ -147,6 +151,8 @@ let rec subst x ~by:v =
       elet ~isrec pat rhs' wher'
     | ELet (_, PConstruct _, _, _) | ELet (_, PConst _, _, _) ->
       failwith "not implemented 7"
+    | ELetStar (pat, e, body) ->
+      helper (eapp (evar "let_star") [ e; elam pat body ])
   in
   helper
 ;;
@@ -271,6 +277,8 @@ let helper_vb1 ?(standart_globals = standart_globals)
     log "Calling helper on @[%a@] and @[%a@]" SS.pp globals Pprint.pp_expr root_expr;
     match root_expr with
     | (EVar _ | EUnit | EConst _) as e -> return e
+    | ELetStar (pat, e, body) ->
+      helper globals (eapp (evar "let_star") [ e; elam pat body ])
     | EIf (e1, e2, e3) ->
       return eite <*> helper globals e1 <*> helper globals e2 <*> helper globals e3
     (* | EApp (ELam (PVar arg, (ELam (_, _) as body)), EVar y) when arg = y ->

@@ -258,6 +258,20 @@ let rec pp_expr ctx ppf = function
       pp_print_list ~pp_sep:(fun ppf () -> fprintf ppf "@ ") pp_case ppf (pe :: pes)
     in
     fprintf ppf fmt pp_cases ()
+  | ELetStar (pat, body, in_) ->
+    let fmt : _ format =
+      match ctx with
+      | CtxFree | CtxLetBody | CtxRightSideLet -> "%a"
+      | _ -> "(%a)"
+    in
+    let pp_letstar ppf () =
+      fprintf ppf "@[<v>@[<hv>@[let* %a " (pp_pattern CtxLeftSideLet) pat;
+      fprintf ppf "= @]";
+      Format.fprintf ppf "@[<2>%a @]@[in @]@]" (pp_expr CtxRightSideLet) body;
+      fprintf ppf "@[%a@]" (pp_expr CtxLetBody) in_;
+      fprintf ppf "@]"
+    in
+    fprintf ppf fmt pp_letstar ()
   | EConstruct ("[]", []) -> fprintf ppf "[]"
   | EConstruct ("::", [ head; tail ]) ->
     let rec aux acc = function

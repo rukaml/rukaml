@@ -341,6 +341,15 @@ let letdef erhs =
     erhs
 ;;
 
+(** Parse [let (let-star) p1 ... pN = rhs] — definition of the let-star operator. *)
+let letstar_def erhs =
+  let* () = keyword "let" *> ws in
+  let* _ = char '(' *> string "let*" *> char ')' in
+  let* ps = many (ws *> pattern) in
+  let* rhs = ws *> string "=" *> ws *> erhs in
+  return (NonRecursive, PVar "let_star", List.fold_right elam ps rhs)
+;;
+
 let is_uppercase_ascii = function
   | 'A' .. 'Z' -> true
   | _ -> false
@@ -412,6 +421,19 @@ let pack : dispatch =
     let* isrec, ident, rhs = letdef (d.expr_tuple d) in
     let* in_ = ws *> keyword "in" *> d.expr d in
     return (elet ~isrec ident rhs in_)
+  in
+  let letstar_sugar d =
+    let* _ = keyword "let" *> char '*' in
+    let* p = ws *> pattern in
+    let* () = ws *> string "=" *> ws in
+    let* rhs = d.expr_tuple d in
+    let* in_ = ws *> keyword "in" *> d.expr d in
+    return (eletstar p rhs in_)
+  in
+  let letstar_def_sugar d =
+    let* _, ident, rhs = letstar_def (d.expr_tuple d) in
+    let* in_ = ws *> keyword "in" *> d.expr d in
+    return (elet ident rhs in_)
   in
   let ite_sugar d =
     let* cond = keyword "if" *> d.expr_tuple d in
@@ -531,6 +553,8 @@ let pack : dispatch =
         <|> function_sugar d
         <|> fun_sugar d
         <|> ite_sugar d
+        <|> letstar_def_sugar d
+        <|> letstar_sugar d
         <|> letdef_sugar d)
   in
   let atomic d =
@@ -574,7 +598,9 @@ let pack : dispatch =
         let ans = EConstruct (cname, args) in
         return ans
       else
-        letdef_sugar d
+        letstar_def_sugar d
+        <|> letstar_sugar d
+        <|> letdef_sugar d
         <|> ite_sugar d
         <|> match_case_sugar d
         <|> function_sugar d
@@ -737,11 +763,11 @@ let type_declaration =
   return (frst, rest)
 ;;
 
-let value_binding = letdef (pack.expr pack) <* ws
+let value_binding = (letstar_def (pack.expr pack) <|> letdef (pack.expr pack)) <* ws
 
 let value_bindings =
   let rhs = pack.expr pack in
-  let* flg, v1, b1 = letdef rhs <* ws in
+  let* flg, v1, b1 = (letstar_def rhs <|> letdef rhs) <* ws in
   let* tl = many (letdef_gen (keyword "and" *> ws) rhs) in
   return (flg, (v1, b1), List.map (fun (_, b, c) -> b, c) tl)
 ;;

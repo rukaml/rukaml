@@ -32,6 +32,7 @@ type expr =
   | EConstruct of string * expr list
   | EMatch of expr * (pattern * expr) list1
   | EFunction of (pattern * expr) list1 (** function | p1 -> e1 | p2 -> e2 *)
+  | ELetStar of pattern * expr * expr (** let* p = e in body *)
 [@@deriving show { with_path = false }]
 
 and 'a list1 = 'a * 'a list [@@deriving show { with_path = false }]
@@ -65,6 +66,7 @@ let enil = EConstruct ("[]", [])
 let pcons hd tl = PConstruct ("::", [ hd; tl ])
 let econs hd tl = EConstruct ("::", [ hd; tl ])
 let elet ?(isrec = NonRecursive) p b wher = ELet (isrec, p, b, wher)
+let eletstar p b wher = ELetStar (p, b, wher)
 let eite c t e = EIf (c, t, e)
 let emul a b = eapp (evar "*") [ a; b ]
 let ediv a b = eapp (evar "/") [ a; b ]
@@ -136,6 +138,7 @@ type expr_mapper =
   ; econstruct : expr_mapper -> string -> expr list -> expr
   ; ematch : expr_mapper -> expr -> (pattern * expr) list1 -> expr
   ; efunction : expr_mapper -> (pattern * expr) list1 -> expr
+  ; eletstar : expr_mapper -> pattern -> expr -> expr -> expr
   ; expr : expr_mapper -> expr -> expr
   }
 
@@ -162,6 +165,8 @@ let default_mapper =
       (fun self (h, tl) ->
         let f (p, e1) = p, self.expr self e1 in
         efunction (f h) (List.map f tl))
+  ; eletstar =
+      (fun self p b wher -> eletstar p (self.expr self b) (self.expr self wher))
   ; expr =
       (fun self -> function
          | EUnit -> EUnit
@@ -175,6 +180,7 @@ let default_mapper =
          | ELet (flg, p, b, wher) -> self.elet self flg p b wher
          | EConstruct (s, args) -> self.econstruct self s args
          | EMatch (scru, pats) -> self.ematch self scru pats
-         | EFunction pats -> self.efunction self pats)
+         | EFunction pats -> self.efunction self pats
+         | ELetStar (p, b, wher) -> self.eletstar self p b wher)
   }
 ;;
