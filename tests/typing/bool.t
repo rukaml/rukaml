@@ -13,7 +13,9 @@
   [1]
 
   $ run << EOF
+  > external print : int -> unit = "rukaml_print_int"
   > let foo = fun x -> if x then print 52 else ()
   > EOF
+  external print : int -> unit = "rukaml_print_int"
   let foo: bool -> unit =
     fun x -> (if x then print 52 else ())

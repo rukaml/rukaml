@@ -29,10 +29,10 @@ module Target = struct
       {|
 (rule
  (target %s)
- (deps %s)
+ (deps %s %%{project_root}/prelude.ml)
  (mode %s)
  (action
-  (run %%{project_root}/driver/driver.exe %%{deps} --target %s %s -o %%{target})))
+  (run %%{project_root}/driver/driver.exe %s --prelude %%{project_root}/prelude.ml --target %s %s -o %%{target})))
 |}
   ;;
 
@@ -45,6 +45,7 @@ module Target = struct
         name
         (Path.to_string input)
         (if promote then "promote" else "standard")
+        (Path.to_string input)
         tgt.name
         (String.concat ~sep:" " flags)
     in
