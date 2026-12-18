@@ -12,7 +12,7 @@ void myputc(int x);
 
 void rukaml_print_int(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                       uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7,
-                      int x);
+                      int64_t x);
 uint64_t rukaml_print_int_1(uint64_t x);
 void rukaml_closure_count(void);
 
@@ -24,7 +24,7 @@ void *rukaml_apply4(void *f, void *arg1, void *arg2, void *arg3, void *arg4);
 
 void *rukaml_alloc_pair(void *l, void *r);
 void *rukaml_alloc_array(size_t *arr, uint64_t len);
-void *rukaml_field(int n, void **r);
+void *rukaml_field(int64_t n, void **r);
 void *rukaml_alloc_closure(void *func, int32_t argsc);
 void *rukaml_applyN(void *f, int32_t argc, ...);
 

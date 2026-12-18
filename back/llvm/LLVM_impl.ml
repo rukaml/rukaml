@@ -137,6 +137,8 @@ let pop_init st =
     name
 ;;
 
+let unit_const i64 = Llvm.const_of_int64 i64 (LLVM_repr.tag_int 0L) true
+
 let declare_toplevels st anf =
   let i64 = Llvm.i64_type st.context in
   let fn_type arity = Llvm.function_type i64 (Array.make arity i64) in
@@ -149,7 +151,7 @@ let declare_toplevels st anf =
         then ignore (declare st symbol (fn_type (List.length args)) : Llvm.llvalue)
         else (
           let slot = Llvm.declare_global i64 symbol st.module_ in
-          Llvm.set_initializer (Llvm.const_int i64 0) slot;
+          Llvm.set_initializer (unit_const i64) slot;
           Hashtbl.replace st.slots symbol slot;
           queue_init st (fresh_init st symbol))
       | _, (Apat_unit | Apat_any), _ -> queue_init st (fresh_init st "eval")
@@ -175,6 +177,11 @@ let generate_body st ~locals body =
   let module LL = (val st.ll) in
   let i64_typ = Llvm.i64_type st.context in
   let i64 const = LL.const_int i64_typ const in
+  let unit_v = unit_const i64_typ in
+  let tag_int n = LL.const_tagged_int n in
+  let untag v = LL.build_untag v in
+  let tag v = LL.build_tag v in
+  let tagged_bool b = tag_int (if b then 1 else 0) in
   let local_exn (id : Ident.t) =
     match Hashtbl.find_opt locals id with
     | Some v -> v
@@ -285,11 +292,11 @@ let generate_body st ~locals body =
       LLVM_repr.string_tag
   in
   let rec helper_a ~tail = function
-    | AUnit -> i64 0
-    | AConst (Parsetree.PConst_int n) -> i64 n
-    | AConst (Parsetree.PConst_bool true) -> i64 1
-    | AConst (Parsetree.PConst_bool false) -> i64 0
-    | AConst (Parsetree.PConst_char c) -> i64 (Char.code c)
+    | AUnit -> unit_v
+    | AConst (Parsetree.PConst_int n) -> tag_int n
+    | AConst (Parsetree.PConst_bool true) -> tagged_bool true
+    | AConst (Parsetree.PConst_bool false) -> tagged_bool false
+    | AConst (Parsetree.PConst_char c) -> tag_int (Char.code c)
     | AConst (Parsetree.PConst_string s) -> alloc_string s
     | AVar id when Hashtbl.mem partials id ->
       let root, pending = partial_exn id in
@@ -304,8 +311,8 @@ let generate_body st ~locals body =
     | AArray [] -> call_runtime "rukaml_alloc_block" [ i64 0; i64 LLVM_repr.array_tag ]
     | AArray items -> alloc_array items
     | APrimitive ("match_failure", _) ->
-      let (_ : Llvm.llvalue) = call_runtime "rukaml_match_failure" [ i64 0 ] in
-      i64 0
+      let (_ : Llvm.llvalue) = call_runtime "rukaml_match_failure" [ unit_v ] in
+      unit_v
     | APrimitive ("stdin", _) -> call_runtime "rukaml_stdin" []
     | APrimitive ("stdout", _) -> call_runtime "rukaml_stdout" []
     | APrimitive ("stderr", _) -> call_runtime "rukaml_stderr" []
@@ -348,7 +355,7 @@ let generate_body st ~locals body =
     | CApp (APrimitive ("block_nth", _), what, [ AConst (PConst_int n) ]) ->
       let source = helper_a ~tail:false what in
       let field, typ = top_exn st "rukaml_field" in
-      LL.build_call typ field [ i64 n; source ]
+      LL.build_call typ field [ tag_int n; source ]
     | CApp (APrimitive ("block_nth", _), what, [ index ]) ->
       let source = helper_a ~tail:false what in
       let index = helper_a ~tail:false index in
@@ -385,13 +392,13 @@ let generate_body st ~locals body =
       let closure = alloc_closure fn (Array.length (LL.params fn)) in
       apply_n ~tail closure arguments
     | CApp (APrimitive ((("+" | "-" | "*" | "/") as op), _), arg1, [ arg2 ]) ->
-      let arg1 = helper_a ~tail:false arg1 in
-      let arg2 = helper_a ~tail:false arg2 in
+      let arg1 = untag (helper_a ~tail:false arg1) in
+      let arg2 = untag (helper_a ~tail:false arg2) in
       (match op with
-       | "+" -> LL.build_add arg1 arg2
-       | "-" -> LL.build_sub arg1 arg2
-       | "*" -> LL.build_mul arg1 arg2
-       | "/" -> LL.build_sdiv arg1 arg2
+       | "+" -> tag (LL.build_add arg1 arg2)
+       | "-" -> tag (LL.build_sub arg1 arg2)
+       | "*" -> tag (LL.build_mul arg1 arg2)
+       | "/" -> tag (LL.build_sdiv arg1 arg2)
        | _ -> assert false)
     | CApp (APrimitive ((("=" | "<" | "<=" | ">" | ">=") as op), _), arg1, [ arg2 ]) ->
       let arg1 = helper_a ~tail:false arg1 in
@@ -407,26 +414,30 @@ let generate_body st ~locals body =
           | ">=" -> Llvm.Icmp.Sge
           | _ -> assert false
         in
-        LL.build_zext ~name:"cmp_result" (LL.build_icmp pred arg1 arg2) i64_typ)
+        tag
+          (LL.build_zext
+             ~name:"cmp_result"
+             (LL.build_icmp pred (untag arg1) (untag arg2))
+             i64_typ))
     | CApp (APrimitive ((("&&" | "||") as op), _), arg1, [ arg2 ]) ->
-      let arg1 = helper_a ~tail:false arg1 in
-      let arg2 = helper_a ~tail:false arg2 in
-      if String.equal op "&&" then LL.build_and arg1 arg2 else LL.build_or arg1 arg2
+      let arg1 = untag (helper_a ~tail:false arg1) in
+      let arg2 = untag (helper_a ~tail:false arg2) in
+      tag (if String.equal op "&&" then LL.build_and arg1 arg2 else LL.build_or arg1 arg2)
     | CApp (APrimitive ("char_code", _), arg, []) -> helper_a ~tail:false arg
     | CApp (APrimitive ("closure_count", _), _, []) ->
       let (_ : Llvm.llvalue) = call_runtime "rukaml_closure_count" [] in
-      i64 0
+      unit_v
     | CApp (APrimitive ("print", _), arg, []) ->
       let print, typ = top_exn st "rukaml_print_int" in
       let value = helper_a ~tail:false arg in
       let (_ : Llvm.llvalue) =
         LL.build_call typ print (List.init 8 (fun _ -> i64 0) @ [ value ])
       in
-      i64 0
+      unit_v
     | CApp (APrimitive ("match_failure", _), arg, []) ->
       let value = helper_a ~tail:false arg in
       let (_ : Llvm.llvalue) = call_runtime "rukaml_match_failure" [ value ] in
-      i64 0
+      unit_v
     | CApp (APrimitive ("printf", _), arg, args) ->
       let fmt = helper_a ~tail:false arg in
       let closure = call_runtime "rukaml_alloc_printf_closure" [ fmt ] in
@@ -454,7 +465,7 @@ let generate_body st ~locals body =
       (match primitive_call_runtime name with
        | Some runtime when supplied = arity ->
          let result = call_runtime runtime arguments in
-         if is_void_runtime runtime then i64 0 else result
+         if is_void_runtime runtime then unit_v else result
        | Some runtime when supplied < arity && not (is_void_runtime runtime) ->
          let fn, _ = top_exn st runtime in
          let closure = alloc_closure fn arity in
@@ -474,7 +485,7 @@ let generate_body st ~locals body =
          let alloc, typ = top_exn st "rukaml_alloc_pair" in
          LL.build_call typ alloc [ x; y ]
        | _ -> alloc_block_values values LLVM_repr.tuple_tag)
-    | CConstruct (tag, []) -> i64 tag
+    | CConstruct (tag, []) -> tag_int tag
     | CConstruct (tag, fields) -> alloc_block fields tag
     | c ->
       Format.eprintf "ANF: %a\n%!" ANF.pp_c c;
@@ -494,10 +505,10 @@ let generate_body st ~locals body =
       let l = helper_a ~tail:false l in
       let r = helper_a ~tail:false r in
       let eq = call_runtime "rukaml_equal" [ l; r ] in
-      LL.build_icmp Llvm.Icmp.Ne ~name:"ifcond" eq (i64 0)
+      LL.build_icmp Llvm.Icmp.Ne ~name:"ifcond" eq unit_v
     | CApp (APrimitive ((("<" | "<=" | ">" | ">=") as op), _), l, [ r ]) ->
-      let l = helper_a ~tail:false l in
-      let r = helper_a ~tail:false r in
+      let l = untag (helper_a ~tail:false l) in
+      let r = untag (helper_a ~tail:false r) in
       let pred =
         match op with
         | "<" -> Llvm.Icmp.Slt
@@ -509,10 +520,10 @@ let generate_body st ~locals body =
       LL.build_icmp pred ~name:"ifcond" l r
     | CAtom cond ->
       let value = helper_a ~tail:false cond in
-      LL.build_icmp Llvm.Icmp.Ne ~name:"ifcond" value (i64 0)
+      LL.build_icmp Llvm.Icmp.Ne ~name:"ifcond" value unit_v
     | cond ->
       let value = helper_c ~tail:false cond in
-      LL.build_icmp Llvm.Icmp.Ne ~name:"ifcond" value (i64 0)
+      LL.build_icmp Llvm.Icmp.Ne ~name:"ifcond" value unit_v
   and if_then_else ~tail cond then_ else_ =
     let func = Llvm.block_parent (Llvm.insertion_block LL.builder) in
     let fresh suffix =
@@ -556,7 +567,7 @@ let generate_body st ~locals body =
       let actual = helper_c ~tail:false rhs in
       let expected = helper_a ~tail:false (AConst const) in
       let eq = call_runtime "rukaml_equal" [ expected; actual ] in
-      let cond = LL.build_icmp Llvm.Icmp.Ne ~name:"patcond" eq (i64 0) in
+      let cond = LL.build_icmp Llvm.Icmp.Ne ~name:"patcond" eq unit_v in
       if_then_else ~tail cond where_ (EComplex (CAtom (APrimitive ("match_failure", 0))))
   in
   helper ~tail:true body
@@ -590,8 +601,11 @@ let emit_function ?store_to st ~symbol ~locals body =
    | None -> ());
   let return_value =
     match store_to with
-    | Some _ -> LL.const_int i64_typ 0
-    | None -> result
+    | Some _ -> unit_const i64_typ
+    | None ->
+      (* The C runtime expects a raw exit code from [main]; the wrapper added in
+         the entry-point step will untag instead. *)
+      if String.equal symbol "main" then LL.build_untag result else result
   in
   let (_ : Llvm.llvalue) = Llvm.build_ret return_value LL.builder in
   match Llvm_analysis.verify_function fn with
@@ -620,16 +634,16 @@ let emit_global_match st ~symbol ~locals const body =
   let actual = generate_body st ~locals body in
   let equal, equal_typ = top_exn st "rukaml_equal" in
   let eq = LL.build_call equal_typ equal [ expected; actual ] in
-  let cond = LL.build_icmp ~name:"matchcond" Llvm.Icmp.Ne eq (LL.const_int i64_typ 0) in
+  let cond = LL.build_icmp ~name:"matchcond" Llvm.Icmp.Ne eq (unit_const i64_typ) in
   let ok_bb = Llvm.append_block st.context (Llvm.value_name fn ^ "_ok") fn in
   let fail_bb = Llvm.append_block st.context (Llvm.value_name fn ^ "_fail") fn in
   let (_ : Llvm.llvalue) = Llvm.build_cond_br cond ok_bb fail_bb LL.builder in
   Llvm.position_at_end fail_bb LL.builder;
   let fail, fail_typ = top_exn st "rukaml_match_failure" in
-  let (_ : Llvm.llvalue) = LL.build_call fail_typ fail [ LL.const_int i64_typ 0 ] in
+  let (_ : Llvm.llvalue) = LL.build_call fail_typ fail [ unit_const i64_typ ] in
   let (_ : Llvm.llvalue) = Llvm.build_unreachable LL.builder in
   Llvm.position_at_end ok_bb LL.builder;
-  let (_ : Llvm.llvalue) = Llvm.build_ret (LL.const_int i64_typ 0) LL.builder in
+  let (_ : Llvm.llvalue) = Llvm.build_ret (unit_const i64_typ) LL.builder in
   match Llvm_analysis.verify_function fn with
   | true -> ()
   | false ->
@@ -654,7 +668,7 @@ let emit_init_globals st =
          let (_ : Llvm.llvalue) = LL.build_call init_typ init [] in
          ())
       !(st.inits);
-    let (_ : Llvm.llvalue) = Llvm.build_ret (LL.const_int i64_typ 0) LL.builder in
+    let (_ : Llvm.llvalue) = Llvm.build_ret (unit_const i64_typ) LL.builder in
     match Llvm_analysis.verify_function fn with
     | true -> ()
     | false ->

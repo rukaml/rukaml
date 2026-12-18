@@ -23,6 +23,9 @@
 #define HEADER(size, tag) ((uint64_t)((size << 10u) + (tag % 256u)))
 #define SIZE(ptr) (*((uint64_t *)ptr - 1) >> 10)
 #define TAG(ptr) (*((uint64_t *)ptr - 1) & 0xFF)
+/* Immediate values are tagged as [(n << 1) | 1]; block pointers stay even. */
+#define UNTAG(v) (((int64_t)(v)) >> 1)
+#define TAG_INT(n) ((((int64_t)(n)) << 1) | 1)
 
 const uint8_t Tuple_tag = 0;
 const uint8_t Array_tag = 1;
@@ -89,17 +92,17 @@ static int is_block(void *p)
 
 void rukaml_print_int(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                       uint64_t a4 , uint64_t a5, uint64_t a6, uint64_t a7, 
-                      int x)
+                      int64_t x)
 {
-  printf("%s %d\n", __func__, x);
+  printf("%s %lld\n", __func__, (long long)UNTAG(x));
   fflush(stdout);
 }
 
 uint64_t rukaml_print_int_1(uint64_t x)
 {
-  printf("rukaml_print_int %d\n", (int)x);
+  printf("rukaml_print_int %lld\n", (long long)UNTAG(x));
   fflush(stdout);
-  return 0;
+  return TAG_INT(0);
 }
 
 void myputc(int x)
@@ -211,24 +214,25 @@ void *rukaml_alloc_array(size_t *arr, uint64_t len)
 
 uint64_t rukaml_block_tag(void *obj)
 {
-  if (!is_block(obj)) return (uint64_t)obj;
-  return TAG(obj);
+  if (!is_block(obj)) return (uint64_t)TAG_INT(UNTAG(obj));
+  return (uint64_t)TAG_INT(TAG(obj));
 }
 
 uint64_t rukaml_block_size(void *obj)
 {
-  if (!is_block(obj)) return 0;
-  return SIZE(obj);
+  if (!is_block(obj)) return (uint64_t)TAG_INT(0);
+  return (uint64_t)TAG_INT(SIZE(obj));
 }
 
 uint64_t rukaml_array_length(void **arr)
 {
-  return SIZE(arr);
+  return (uint64_t)TAG_INT(SIZE(arr));
 }
 
 void *rukaml_array_get(void **arr, uint64_t n)
 {
   assert(TAG(arr) == Array_tag);
+  n = (uint64_t)UNTAG(n);
   if (n >= SIZE(arr))
   {
     fprintf(stderr, "Index out of bounds\n");
@@ -240,6 +244,7 @@ void *rukaml_array_get(void **arr, uint64_t n)
 void rukaml_array_set(void **arr, uint64_t n, void *a)
 {
   assert(TAG(arr) == Array_tag);
+  n = (uint64_t)UNTAG(n);
   if (n >= SIZE(arr))
   {
     fprintf(stderr, "Index out of bounds\n");
@@ -250,6 +255,7 @@ void rukaml_array_set(void **arr, uint64_t n, void *a)
 
 void *rukaml_array_make(uint64_t len, void *elem)
 {
+  len = (uint64_t)UNTAG(len);
   void **block = alloc_block_words(len, Array_tag);
   for (uint64_t i = 0; i < len; i++) block[i] = elem;
   return block;
@@ -263,18 +269,19 @@ static uint64_t string_len_imm(void **str)
 uint64_t rukaml_string_len(void *str)
 {
   assert(is_block(str) && TAG(str) == String_tag);
-  return string_len_imm((void **)str);
+  return (uint64_t)TAG_INT(string_len_imm((void **)str));
 }
 
 uint64_t rukaml_string_nth(void *str, uint64_t n)
 {
   assert(is_block(str) && TAG(str) == String_tag);
+  n = (uint64_t)UNTAG(n);
   if (n >= string_len_imm((void **)str))
   {
     fprintf(stderr, "String index out of bounds\n");
     exit(1);
   }
-  return ((unsigned char *)str)[n];
+  return (uint64_t)TAG_INT(((unsigned char *)str)[n]);
 }
 
 uint64_t rukaml_string_equal(void *left, void *right)
@@ -282,20 +289,21 @@ uint64_t rukaml_string_equal(void *left, void *right)
   assert(is_block(left) && TAG(left) == String_tag);
   assert(is_block(right) && TAG(right) == String_tag);
   uint64_t len = string_len_imm((void **)left);
-  if (len != string_len_imm((void **)right)) return 0;
-  return memcmp(left, right, len) == 0;
+  if (len != string_len_imm((void **)right)) return (uint64_t)TAG_INT(0);
+  return (uint64_t)TAG_INT(memcmp(left, right, len) == 0);
 }
 
 void *rukaml_string_of_char_list(void *chs)
 {
+  /* List cells are blocks; nil (and any immediate) ends the list. */
   uint64_t n = 0;
-  for (void **ls = chs; ls != NULL; ls = ls[1]) n++;
+  for (void **ls = chs; ls != NULL && ((uintptr_t)ls & 1) == 0; ls = ls[1]) n++;
   uint64_t payload_words = (n + 7) / 8;
   unsigned char *block = alloc_block_words(payload_words + 1, String_tag);
   ((uint64_t *)block)[payload_words] = n;
   void **ls = chs;
   for (uint64_t i = 0; i < n; i++) {
-    block[i] = (unsigned char)(uintptr_t)ls[0];
+    block[i] = (unsigned char)UNTAG((int64_t)(uintptr_t)ls[0]);
     ls = ls[1];
   }
   return block;
@@ -348,16 +356,16 @@ static void fprintf_impl(FILE *dest, void *fmt, va_list args)
     }
     case 'b': {
       uint64_t v = va_arg(args, uint64_t);
-      fputs(v ? "true" : "false", dest);
+      fputs(UNTAG(v) ? "true" : "false", dest);
       break;
     }
     case 'c': {
       uint64_t v = va_arg(args, uint64_t);
-      fputc((int)v, dest);
+      fputc((int)UNTAG(v), dest);
       break;
     }
     case 'd': {
-      int64_t v = (int64_t)va_arg(args, uint64_t);
+      int64_t v = UNTAG(va_arg(args, uint64_t));
       fprintf(dest, "%lld", (long long)v);
       break;
     }
@@ -369,7 +377,7 @@ static void fprintf_impl(FILE *dest, void *fmt, va_list args)
     }
     case 'x': {
       uint64_t v = va_arg(args, uint64_t);
-      fprintf(dest, "%llx", (unsigned long long)v);
+      fprintf(dest, "%llx", (unsigned long long)UNTAG(v));
       break;
     }
     case '%':
@@ -437,7 +445,7 @@ void *rukaml_stdin(void) { return stdin; }
 void *rukaml_stdout(void) { return stdout; }
 void *rukaml_stderr(void) { return stderr; }
 
-uint64_t rukaml_equal(void *left, void *right)
+static uint64_t equal_raw(void *left, void *right)
 {
   if (left == right) return 1;
   int lblock = is_block(left), rblock = is_block(right);
@@ -445,12 +453,17 @@ uint64_t rukaml_equal(void *left, void *right)
   if (!lblock) return 0;
   if (TAG(left) != TAG(right) || SIZE(left) != SIZE(right)) return 0;
   if (TAG(left) == String_tag)
-    return rukaml_string_equal(left, right);
+    return memcmp(left, right, string_len_imm((void **)left)) == 0;
   for (uint64_t i = 0; i < SIZE(left); i++) {
     void **l = left, **r = right;
-    if (!rukaml_equal(l[i], r[i])) return 0;
+    if (!equal_raw(l[i], r[i])) return 0;
   }
   return 1;
+}
+
+uint64_t rukaml_equal(void *left, void *right)
+{
+  return (uint64_t)TAG_INT(equal_raw(left, right));
 }
 
 void rukaml_match_failure(uint64_t code)
@@ -463,12 +476,13 @@ void rukaml_match_failure(uint64_t code)
 
 void rukaml_exit(uint64_t code)
 {
-  exit((int)code);
+  exit((int)UNTAG(code));
 }
 
 
-void *rukaml_field(int n, void **r)
+void *rukaml_field(int64_t n, void **r)
 {
+  n = UNTAG(n);
   return r[n];
 }
 
