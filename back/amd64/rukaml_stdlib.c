@@ -38,8 +38,13 @@ const size_t rukaml_word_size = 8;
 #define PRIxVAL "lx"
 #define PRIdVAL "ld"
 
-#define HEADER(size, tag) ((uint64_t)((size << 10u) + (tag % 256u)))
-#define SIZE(ptr) (*((uint64_t *)ptr - 1) >> 10)
+// OCaml-compatible block header: whsize << 10 | color (bits 8-9) | tag (bits
+// 0-7). whsize counts the header word itself. Color is kept 0 (blue) by the
+// legacy two-bank collector but is reserved for the OCaml GC's mark phase.
+#define HEADER(whsize, tag)                                                    \
+  (((uint64_t)(whsize) << 10u) | ((uint64_t)(tag) & 0xFFu))
+// Payload word count (excludes the header word).
+#define SIZE(ptr) (((*((uint64_t *)ptr - 1)) >> 10) - 1)
 #define TAG(ptr) (*((uint64_t *)ptr - 1) & 0xFF)
 
 #define Val_int(n) ((value)((((int64_t)(n)) << 1) | 1))
@@ -286,7 +291,7 @@ void dfs(uint64_t *allocated, uint64_t *root) {
   memcpy(new_loc - 1, root - 1, (size + 1) * sizeof(uint64_t));
   *allocated += size + 1;
   logGC("Copying %lX to %lX\n", (uint64_t)root, (uint64_t)(new_loc));
-  root[-1] = HEADER(1, Forward_tag);
+  root[-1] = HEADER(2, Forward_tag); // whsize: header + 1 pointer word
   root[0] = (uint64_t)new_loc;
   for (uint64_t i = 0; i < size; ++i) {
     uint64_t *child = (uint64_t *)new_loc[i];
@@ -476,7 +481,7 @@ void *rukaml_alloc_block(uint64_t size, uint64_t tag) {
   uint64_t **rez = (uint64_t **)(GC.main_bank + GC.allocated_words);
   GC.allocated_words += size + 1;
   GC.stats.gs_allocated_words += size + 1;
-  *rez = (uint64_t *)HEADER(size, tag);
+  *rez = (uint64_t *)HEADER(size + 1, tag); // whsize includes the header word
   assert(SIZE(rez + 1) == size);
   assert(TAG(rez + 1) == tag);
 
