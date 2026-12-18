@@ -694,8 +694,15 @@ let generate_body is_toplevel body =
     | CIte
         ( CApp
             ( APrimitive ((("<" | "=" | "<=") as op), _)
-            , ((AConst (PConst_int _) | AConst (PConst_char _) | AVar _) as lhs)
-            , [ ((AConst (PConst_int _) | AConst (PConst_char _) | AVar _) as rhs) ] )
+            , (( AConst (PConst_int _)
+               | AConst (PConst_char _)
+               | AConst (PConst_bool _)
+               | AVar _ ) as lhs)
+            , [ (( AConst (PConst_int _)
+                 | AConst (PConst_char _)
+                 | AConst (PConst_bool _)
+                 | AVar _ ) as rhs)
+              ] )
         , bthen
         , belse ) ->
       helper_a (DReg "t0") lhs;

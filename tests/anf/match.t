@@ -24,16 +24,16 @@
       let temp8 = block_nth temp1 0 in
       (if (temp8 = 1)
       then let temp9 = block_nth temp1 1 in
-           (if (temp9 = 1)
-           then 1
+           (if (temp9 = true)
+           then true
            else let temp5 = block_nth temp1 0 in
                 let temp6 = block_nth temp1 1 in
-                (if (temp6 = 1)
+                (if (temp6 = true)
                 then (temp5 = 1)
                 else match_failure 666 ))
       else let temp5 = block_nth temp1 0 in
            let temp6 = block_nth temp1 1 in
-           (if (temp6 = 1)
+           (if (temp6 = true)
            then (temp5 = 1)
            else match_failure 666 ))
 
@@ -49,10 +49,10 @@
       let temp4 = block_nth temp1 0 in
       (if (temp4 = 1)
       then let temp5 = block_nth temp1 1 in
-           (if (temp5 = 1)
-           then 1
-           else 0)
-      else 0)
+           (if (temp5 = true)
+           then true
+           else false)
+      else false)
 
   $ run << EOF
   > let main =
@@ -65,10 +65,10 @@
       let temp4 = block_nth temp1 0 in
       (if (temp4 = 1)
       then let temp5 = block_nth temp1 1 in
-           (if (temp5 = 1)
-           then 1
-           else 0)
-      else 0)
+           (if (temp5 = true)
+           then true
+           else false)
+      else false)
 
   $ run << EOF
   > let main =
@@ -81,14 +81,14 @@
       let temp6 = block_nth temp1 0 in
       (if (temp6 = 1)
       then let temp7 = block_nth temp1 1 in
-           (if (temp7 = 1)
-           then 1
+           (if (temp7 = true)
+           then true
            else let temp4 = block_nth temp1 0 in
                 let temp5 = block_nth temp1 1 in
-                0)
+                false)
       else let temp4 = block_nth temp1 0 in
            let temp5 = block_nth temp1 1 in
-           0)
+           false)
 #
 
 # non exhausive
@@ -103,17 +103,17 @@
       let temp7 = block_nth temp1 0 in
       (if (temp7 = 1)
       then let temp8 = block_nth temp1 1 in
-           (if (temp8 = 1)
-           then 1
+           (if (temp8 = true)
+           then true
            else let temp4 = block_nth temp1 0 in
                 let temp5 = block_nth temp1 1 in
-                (if (temp5 = 0)
-                then 0
+                (if (temp5 = false)
+                then false
                 else match_failure 666 ))
       else let temp4 = block_nth temp1 0 in
            let temp5 = block_nth temp1 1 in
-           (if (temp5 = 0)
-           then 0
+           (if (temp5 = false)
+           then false
            else match_failure 666 ))
 
   $ run << EOF
@@ -127,17 +127,17 @@
       let temp7 = block_nth temp1 0 in
       (if (temp7 = 1)
       then let temp8 = block_nth temp1 1 in
-           (if (temp8 = 1)
-           then 1
+           (if (temp8 = true)
+           then true
            else let temp4 = block_nth temp1 0 in
                 (if (temp4 = 0)
                 then let temp5 = block_nth temp1 1 in
-                     0
+                     false
                 else match_failure 666 ))
       else let temp4 = block_nth temp1 0 in
            (if (temp4 = 0)
            then let temp5 = block_nth temp1 1 in
-                0
+                false
            else match_failure 666 ))
 
   $ run << EOF
@@ -151,20 +151,20 @@
       let temp8 = block_nth temp1 0 in
       (if (temp8 = 1)
       then let temp9 = block_nth temp1 1 in
-           (if (temp9 = 1)
-           then 1
+           (if (temp9 = true)
+           then true
            else let temp4 = block_nth temp1 0 in
                 (if (temp4 = 0)
                 then let temp5 = block_nth temp1 1 in
-                     (if (temp5 = 0)
-                     then 0
+                     (if (temp5 = false)
+                     then false
                      else match_failure 666 )
                 else match_failure 666 ))
       else let temp4 = block_nth temp1 0 in
            (if (temp4 = 0)
            then let temp5 = block_nth temp1 1 in
-                (if (temp5 = 0)
-                then 0
+                (if (temp5 = false)
+                then false
                 else match_failure 666 )
            else match_failure 666 ))
 #
@@ -224,11 +224,11 @@
       let temp12 = block_nth temp1 0 in
       (if (temp12 = 1)
       then let temp13 = block_nth temp1 1 in
-           (if (temp13 = 1)
+           (if (temp13 = true)
            then 0
            else let temp9 = block_nth temp1 0 in
                 let temp10 = block_nth temp1 1 in
-                (if (temp10 = 1)
+                (if (temp10 = true)
                 then 1
                 else let temp6 = block_nth temp1 0 in
                      (if (temp6 = 1)
@@ -239,7 +239,7 @@
                           3)))
       else let temp9 = block_nth temp1 0 in
            let temp10 = block_nth temp1 1 in
-           (if (temp10 = 1)
+           (if (temp10 = true)
            then 1
            else let temp6 = block_nth temp1 0 in
                 (if (temp6 = 1)
@@ -259,7 +259,7 @@
     let temp1 = (1, true) in
       let temp7 = block_nth temp1 0 in
       let temp8 = block_nth temp1 1 in
-      (if (temp8 = 1)
+      (if (temp8 = true)
       then 0
       else let temp4 = block_nth temp1 0 in
            (if (temp4 = 1)
@@ -279,11 +279,11 @@
       let temp10 = block_nth temp1 0 in
       (if (temp10 = 1)
       then let temp11 = block_nth temp1 1 in
-           (if (temp11 = 1)
+           (if (temp11 = true)
            then 0
            else let temp7 = block_nth temp1 0 in
                 let temp8 = block_nth temp1 1 in
-                (if (temp8 = 1)
+                (if (temp8 = true)
                 then 1
                 else let temp4 = block_nth temp1 0 in
                      (if (temp4 = 1)
@@ -292,7 +292,7 @@
                      else match_failure 666 )))
       else let temp7 = block_nth temp1 0 in
            let temp8 = block_nth temp1 1 in
-           (if (temp8 = 1)
+           (if (temp8 = true)
            then 1
            else let temp4 = block_nth temp1 0 in
                 (if (temp4 = 1)
@@ -313,11 +313,11 @@
       let temp12 = block_nth temp1 0 in
       (if (temp12 = 1)
       then let temp13 = block_nth temp1 1 in
-           (if (temp13 = 1)
+           (if (temp13 = true)
            then 0
            else let temp9 = block_nth temp1 0 in
                 let temp10 = block_nth temp1 1 in
-                (if (temp10 = 1)
+                (if (temp10 = true)
                 then 1
                 else let temp6 = block_nth temp1 0 in
                      (if (temp6 = 1)
@@ -328,7 +328,7 @@
                           3)))
       else let temp9 = block_nth temp1 0 in
            let temp10 = block_nth temp1 1 in
-           (if (temp10 = 1)
+           (if (temp10 = true)
            then 1
            else let temp6 = block_nth temp1 0 in
                 (if (temp6 = 1)
@@ -350,26 +350,26 @@
       let temp12 = block_nth temp1 0 in
       (if (temp12 = 1)
       then let temp13 = block_nth temp1 1 in
-           (if (temp13 = 1)
-           then 1
+           (if (temp13 = true)
+           then true
            else let temp9 = block_nth temp1 0 in
                 let temp10 = block_nth temp1 1 in
-                (if (temp10 = 1)
+                (if (temp10 = true)
                 then (temp9 = 1)
                 else let temp7 = block_nth temp1 0 in
                      let temp8 = block_nth temp1 1 in
                      (if temp8
                      then (temp7 = 1)
-                     else 0)))
+                     else false)))
       else let temp9 = block_nth temp1 0 in
            let temp10 = block_nth temp1 1 in
-           (if (temp10 = 1)
+           (if (temp10 = true)
            then (temp9 = 1)
            else let temp7 = block_nth temp1 0 in
                 let temp8 = block_nth temp1 1 in
                 (if temp8
                 then (temp7 = 1)
-                else 0)))
+                else false)))
 
 
   $ run << EOF
@@ -401,45 +401,45 @@
   let main =
     let temp1 = (true, false) in
       let temp12 = block_nth temp1 0 in
-      (if (temp12 = 1)
+      (if (temp12 = true)
       then let temp13 = block_nth temp1 1 in
-           (if (temp13 = 0)
+           (if (temp13 = false)
            then 0
            else let temp8 = block_nth temp1 0 in
-                (if (temp8 = 1)
+                (if (temp8 = true)
                 then let temp9 = block_nth temp1 1 in
-                     (if (temp9 = 1)
+                     (if (temp9 = true)
                      then 1
                      else let temp4 = block_nth temp1 0 in
-                          (if (temp4 = 0)
+                          (if (temp4 = false)
                           then let temp5 = block_nth temp1 1 in
-                               (if (temp5 = 1)
+                               (if (temp5 = true)
                                then 2
                                else match_failure 666 )
                           else match_failure 666 ))
                 else let temp4 = block_nth temp1 0 in
-                     (if (temp4 = 0)
+                     (if (temp4 = false)
                      then let temp5 = block_nth temp1 1 in
-                          (if (temp5 = 1)
+                          (if (temp5 = true)
                           then 2
                           else match_failure 666 )
                      else match_failure 666 )))
       else let temp8 = block_nth temp1 0 in
-           (if (temp8 = 1)
+           (if (temp8 = true)
            then let temp9 = block_nth temp1 1 in
-                (if (temp9 = 1)
+                (if (temp9 = true)
                 then 1
                 else let temp4 = block_nth temp1 0 in
-                     (if (temp4 = 0)
+                     (if (temp4 = false)
                      then let temp5 = block_nth temp1 1 in
-                          (if (temp5 = 1)
+                          (if (temp5 = true)
                           then 2
                           else match_failure 666 )
                      else match_failure 666 ))
            else let temp4 = block_nth temp1 0 in
-                (if (temp4 = 0)
+                (if (temp4 = false)
                 then let temp5 = block_nth temp1 1 in
-                     (if (temp5 = 1)
+                     (if (temp5 = true)
                      then 2
                      else match_failure 666 )
                 else match_failure 666 )))
@@ -455,10 +455,10 @@
     let temp1 = (true, false) in
       let temp7 = block_nth temp1 0 in
       let temp8 = block_nth temp1 1 in
-      (if (temp8 = 0)
+      (if (temp8 = false)
       then 1
       else let temp4 = block_nth temp1 0 in
-           (if (temp4 = 1)
+           (if (temp4 = true)
            then let temp5 = block_nth temp1 1 in
                 2
            else 3))
@@ -475,7 +475,7 @@
     let temp1 = (true, false) in
       let temp6 = block_nth temp1 0 in
       let temp7 = block_nth temp1 1 in
-      (if (temp7 = 0)
+      (if (temp7 = false)
       then 1
       else let temp4 = block_nth temp1 0 in
            let temp5 = block_nth temp1 1 in
@@ -494,14 +494,14 @@
     let temp1 = (true, false) in
       let temp10 = block_nth temp1 0 in
       let temp11 = block_nth temp1 1 in
-      (if (temp11 = 0)
+      (if (temp11 = false)
       then 1
       else let temp7 = block_nth temp1 0 in
-           (if (temp7 = 0)
+           (if (temp7 = false)
            then let temp8 = block_nth temp1 1 in
                 2
            else let temp4 = block_nth temp1 0 in
-                (if (temp4 = 1)
+                (if (temp4 = true)
                 then let temp5 = block_nth temp1 1 in
                      3
                 else 4)))
@@ -555,8 +555,8 @@
     let temp1 = Constr_0 in
     let temp2 = (Constr_1 (1, temp1)) in
     (if (temp2 = 0)
-    then 1
-    else 0)
+    then true
+    else false)
 
   $ run << EOF
   > let main =

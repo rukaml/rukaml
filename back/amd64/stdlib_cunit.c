@@ -7,7 +7,8 @@ static void test_print_int(void)
     static char *argv[] = {"test"};
     rukaml_initialize(0L, 1, argv);
     void *clos = rukaml_alloc_closure((void*)rukaml_print_int, 1);
-    rukaml_apply1(clos, (void *)542);
+    /* pass a tagged int: Val_int(542) = (542 << 1) | 1 */
+    rukaml_apply1(clos, (void *)((542 << 1) | 1));
     CU_ASSERT(1);
 }
 

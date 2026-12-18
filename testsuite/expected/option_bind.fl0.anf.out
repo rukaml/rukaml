@@ -14,9 +14,9 @@ let int_of_bool x =
   else 0)
 let rec bool_of_int_opt x =
   (if (x = 0)
-  then (Constr_1 0)
+  then (Constr_1 false)
   else (if (x = 1)
-       then (Constr_1 1)
+       then (Constr_1 true)
        else Constr_0))
 let __lifted_lam_2 b bs =
   let temp18 = (Constr_1 (b, bs)) in

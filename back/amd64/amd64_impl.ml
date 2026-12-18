@@ -548,9 +548,9 @@ let rec generate_body ppf body =
     let on_arg i arg =
       match arg with
       | Compile_lib.ANF.AUnit | AConst (PConst_bool false) -> pp_access 0 i
-      | AConst (PConst_bool true) -> pp_access 1 i
-      | AConst (PConst_int n) -> pp_access ~doc:"constant" n i
-      | AConst (PConst_char c) -> pp_access ~doc:"constant" (Char.code c) i
+      | AConst (PConst_bool true) -> pp_access 2 i
+      | AConst (PConst_int n) -> pp_access ~doc:"constant" ((n lsl 1) lor 1) i
+      | AConst (PConst_char c) -> pp_access ~doc:"constant" ((Char.code c lsl 1) lor 1) i
       | AConst (PConst_string s) ->
         (* notice: strings representation differs from adt/array/tuple, so rukaml_emit_alloc_block is not used here *)
         let payload_words_n = (String.length s + 7) / 8 in
@@ -649,7 +649,7 @@ let rec generate_body ppf body =
       Addr_of_local.remove_local pad;
       printfn ppf "  add rsp, 16";
       printfn ppf "  call rukaml_equal_struct";
-      printfn ppf "  cmp rax, 1";
+      printfn ppf "  cmp rax, 2";
       let fail_lab = Printf.sprintf "lab_fail_%d" (gensym ()) in
       let cont_lab = Printf.sprintf "lab_cont_%d" (gensym ()) in
       printfn ppf "  jne %s" fail_lab;
@@ -676,7 +676,7 @@ let rec generate_body ppf body =
         ( CApp (APrimitive ("=", 2), AVar v, [ AConst (Frontend.Parsetree.PConst_int l) ])
         , bth
         , bel ) ->
-      printfn ppf "  mov qword r11, %d" l;
+      printfn ppf "  mov qword r11, %d" ((l lsl 1) lor 1);
       printfn ppf "  mov qword r12, %a" Addr_of_var.pp_var_exn v;
       printfn ppf "  cmp r11, r12";
       let eq_lab = Printf.sprintf "lab_%d" (gensym ()) in
@@ -701,6 +701,7 @@ let rec generate_body ppf body =
       printfn ppf "%s:" fin_lab
     | CApp (APrimitive ("exit", 1), AVar arg, []) ->
       printfn ppf "  mov rdi, %a" Addr_of_var.pp_var_exn arg;
+      printfn ppf "  shr rdi, 1 ; untag exit code";
       printfn ppf "  mov rax, 60 ; syscall exit";
       printfn ppf "  syscall"
     | CApp (APrimitive ("exit", 1), AConst (PConst_int n), []) ->
@@ -722,7 +723,7 @@ let rec generate_body ppf body =
     | CApp (APrimitive ("field", 2), AConst (PConst_int n), [ obj ])
     | CApp (APrimitive ("block_nth", 2), obj, [ AConst (PConst_int n) ]) ->
       helper_a (DReg "rdi") obj;
-      printfn ppf "  mov rsi, %d" n;
+      printfn ppf "  mov rsi, %d" ((n lsl 1) lor 1);
       printfn ppf "  call rukaml_block_nth";
       printfn ppf "  mov %a, rax" pp_dest dest
     | CApp (APrimitive ("field", 2), AVar v, [ obj ])
@@ -809,16 +810,16 @@ let rec generate_body ppf body =
          printfn ppf "  mov r11, %a" Addr_of_var.pp_var_exn v;
          printfn ppf "  mov %a, r11" pp_dest dest
        | AConst (PConst_char c) ->
-         printfn ppf "  mov qword %a, %d" pp_dest dest (Char.code c)
+         printfn ppf "  mov qword %a, %d" pp_dest dest ((Char.code c lsl 1) lor 1)
        | _ -> failwith "Should not happen")
     | CApp (APrimitive ("=", 2), AConst (PConst_int l), [ AConst (PConst_int r) ]) ->
       if l = r
-      then printfn ppf "  mov qword %a, 1" pp_dest dest
+      then printfn ppf "  mov qword %a, 2" pp_dest dest
       else printfn ppf "  mov qword %a, 0" pp_dest dest
     | CApp (APrimitive ("=", 2), AConst (PConst_int n), [ AVar vname ])
     | CApp (APrimitive ("=", 2), AVar vname, [ AConst (PConst_int n) ]) ->
       printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn vname;
-      printfn ppf "  mov qword r12, %d" n;
+      printfn ppf "  mov qword r12, %d" ((n lsl 1) lor 1);
       printfn ppf "  cmp r11, r12";
       let eq_lab = Printf.sprintf "lab_%d" (gensym ()) in
       let exit_lab = Printf.sprintf "lab_%d" (gensym ()) in
@@ -827,7 +828,7 @@ let rec generate_body ppf body =
       printfn ppf "  mov qword %a, 0" pp_dest dest;
       printfn ppf "  jmp %s" exit_lab;
       printfn ppf "%s:" eq_lab;
-      printfn ppf "  mov qword %a, 1" pp_dest dest;
+      printfn ppf "  mov qword %a, 2" pp_dest dest;
       printfn ppf "  jmp %s" exit_lab;
       printfn ppf "%s:" exit_lab
     | CApp (APrimitive ("=", 2), AVar v1, [ AVar v2 ])
@@ -864,21 +865,33 @@ let rec generate_body ppf body =
     | CApp (APrimitive ("+", 2), AVar vname, [ AConst (PConst_int n) ])
     | CApp (APrimitive ("+", 2), AConst (PConst_int n), [ AVar vname ]) ->
       printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn vname;
+      printfn ppf "  shr r11, 1 ; untag";
       if n = 1 then printfn ppf "  inc r11" else printfn ppf "  add r11, %d" n;
+      printfn ppf "  shl r11, 1 ; retag";
+      printfn ppf "  or r11, 1";
       printfn ppf "  mov qword %a, r11" pp_dest dest
     | CApp (APrimitive ("*", 2), AVar vname, [ AConst (PConst_int n) ])
     | CApp (APrimitive ("*", 2), AConst (PConst_int n), [ AVar vname ]) ->
       printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn vname;
+      printfn ppf "  shr r11, 1 ; untag";
       printfn ppf "  imul r11, %d" n;
+      printfn ppf "  shl r11, 1 ; retag";
+      printfn ppf "  or r11, 1";
       printfn ppf "  mov qword %a, r11" pp_dest dest
     | CApp (APrimitive ("-", 2), AVar vname, [ AConst (PConst_int n) ]) ->
       printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn vname;
+      printfn ppf "  shr r11, 1 ; untag";
       if n = 1 then printfn ppf "  dec r11" else printfn ppf "  sub r11, %d" n;
+      printfn ppf "  shl r11, 1 ; retag";
+      printfn ppf "  or r11, 1";
       printfn ppf "  mov qword %a, r11" pp_dest dest
     | CApp (APrimitive ("-", 2), AConst (PConst_int n), [ AVar vname ]) ->
       printfn ppf "  mov qword r11, %d" n;
       printfn ppf "  mov qword r12, %a" Addr_of_var.pp_var_exn vname;
+      printfn ppf "  shr r12, 1 ; untag";
       printfn ppf "  sub r11, r12";
+      printfn ppf "  shl r11, 1 ; retag";
+      printfn ppf "  or r11, 1";
       printfn ppf "  mov qword %a, r11" pp_dest dest
     (* TODO?: make folding optional here *)
     | CApp
@@ -892,7 +905,7 @@ let rec generate_body ppf body =
         | "-" -> n1 - n2
         | _ -> assert false
       in
-      printfn ppf "  mov qword %a, %d" pp_dest dest n
+      printfn ppf "  mov qword %a, %d" pp_dest dest ((n lsl 1) lor 1)
     (* TODO?: make folding optional here *)
     | CApp
         ( APrimitive ((("&&" | "||") as op), 2)
@@ -900,15 +913,20 @@ let rec generate_body ppf body =
         , [ AConst (PConst_bool b2) ] ) ->
       let n =
         match op with
-        | "&&" -> Bool.to_int (b1 && b2)
-        | "||" -> Bool.to_int (b1 || b2)
+        | "&&" -> if b1 && b2 then 2 else 0
+        | "||" -> if b1 || b2 then 2 else 0
         | _ -> assert false
       in
       printfn ppf "  mov qword %a, %d" pp_dest dest n
     | CApp (APrimitive ((("+" | "*" | "-" | "&&" | "||") as op), 2), AVar vl, [ AVar vr ])
       ->
+      let is_arith = op = "+" || op = "*" || op = "-" in
       printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn vl;
       printfn ppf "  mov qword r12, %a" Addr_of_var.pp_var_exn vr;
+      if is_arith
+      then (
+        printfn ppf "  shr r11, 1 ; untag";
+        printfn ppf "  shr r12, 1 ; untag");
       printfn
         ppf
         "  %s r11, r12"
@@ -919,31 +937,35 @@ let rec generate_body ppf body =
          | "&&" -> "and"
          | "||" -> "or"
          | _ -> assert false);
+      if is_arith
+      then (
+        printfn ppf "  shl r11, 1 ; retag";
+        printfn ppf "  or r11, 1");
       printfn ppf "  mov %a, r11" pp_dest dest
     | CApp (APrimitive ((("<" | ">" | "<=" | ">=") as op), 2), l, [ r ]) ->
       (match l, r with
        | AConst (PConst_int n), AVar v ->
-         printfn ppf "  mov qword r11, %d" n;
+         printfn ppf "  mov qword r11, %d" ((n lsl 1) lor 1);
          printfn ppf "  mov qword r12, %a" Addr_of_var.pp_var_exn v
        | AVar v, AConst (PConst_int n) ->
          printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn v;
-         printfn ppf "  mov qword r12, %d" n
+         printfn ppf "  mov qword r12, %d" ((n lsl 1) lor 1)
        | AConst (PConst_char ch), AVar v ->
-         printfn ppf "  mov qword r11, %d" (Char.code ch);
+         printfn ppf "  mov qword r11, %d" ((Char.code ch lsl 1) lor 1);
          printfn ppf "  mov qword r12, %a" Addr_of_var.pp_var_exn v
        | AVar v, AConst (PConst_char ch) ->
          printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn v;
-         printfn ppf "  mov qword r12, %d" (Char.code ch)
+         printfn ppf "  mov qword r12, %d" ((Char.code ch lsl 1) lor 1)
        | AVar vl, AVar vr ->
          printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn vl;
          printfn ppf "  mov qword r12, %a" Addr_of_var.pp_var_exn vr
        (* TODO: it can be folded *)
        | AConst (PConst_int n1), AConst (PConst_int n2) ->
-         printfn ppf "  mov qword r11, %d" n1;
-         printfn ppf "  mov qword r12, %d" n2
+         printfn ppf "  mov qword r11, %d" ((n1 lsl 1) lor 1);
+         printfn ppf "  mov qword r12, %d" ((n2 lsl 1) lor 1)
        | AConst (PConst_char ch1), AConst (PConst_char ch2) ->
-         printfn ppf "  mov qword r11, %d" (Char.code ch1);
-         printfn ppf "  mov qword r12, %d" (Char.code ch2)
+         printfn ppf "  mov qword r11, %d" ((Char.code ch1 lsl 1) lor 1);
+         printfn ppf "  mov qword r12, %d" ((Char.code ch2 lsl 1) lor 1)
        | _ -> assert false);
       printfn ppf "  cmp qword r11, r12";
       printfn
@@ -954,7 +976,8 @@ let rec generate_body ppf body =
          | "<=" -> "  setle r11b"
          | ">=" -> "  setge r11b"
          | _ -> assert false);
-      printfn ppf "  and r11, 1";
+      printfn ppf "  movzx r11, r11b ; zero-extend (setcc only writes low byte)";
+      printfn ppf "  shl r11, 1 ; tagged bool (0 or 2)";
       printfn ppf "  mov qword %a, r11" pp_dest dest
     | CApp (APrimitive ("&&", 2), AVar v, [ AConst (PConst_bool true) ])
     | CApp (APrimitive ("&&", 2), AConst (PConst_bool true), [ AVar v ])
@@ -964,7 +987,7 @@ let rec generate_body ppf body =
       printfn ppf "  mov %a, r11" pp_dest dest
     | CApp (APrimitive ("||", 2), AConst (PConst_bool true), [ _ ])
     | CApp (APrimitive ("||", 2), _, [ AConst (PConst_bool true) ]) ->
-      printfn ppf "  mov %a, 1" pp_dest dest
+      printfn ppf "  mov %a, 2" pp_dest dest
     | CApp (APrimitive ("&&", 2), AConst (PConst_bool false), [ _ ])
     | CApp (APrimitive ("&&", 2), _, [ AConst (PConst_bool false) ]) ->
       printfn ppf "  mov %a, 0" pp_dest dest
@@ -993,7 +1016,7 @@ let rec generate_body ppf body =
         printfn ppf "  call rukaml_apply1";
         printfn ppf "  mov %a, rax" pp_dest dest)
     | CApp (APrimitive ("print", 1), AConst (PConst_int n), []) ->
-      printfn ppf "  mov rdi, %d" n;
+      printfn ppf "  mov rdi, %d" ((n lsl 1) lor 1);
       printfn ppf "  call rukaml_print_int";
       printfn ppf "  mov qword %a, 0" pp_dest dest
     | CApp (APrimitive ("rukaml_input_all", 1), arg1, []) ->
@@ -1072,7 +1095,8 @@ let rec generate_body ppf body =
       failwiths "Not implemented %d" __LINE__
     | CTuple (x1, x2, xs) ->
       emit_initialize_block dest ~fields:(x1 :: x2 :: xs) ~tag:0 ~name:"tuple"
-    | CConstruct (tag, []) -> printfn ppf "  mov qword %a, %d" pp_dest dest tag
+    | CConstruct (tag, []) ->
+      printfn ppf "  mov qword %a, %d" pp_dest dest ((tag lsl 1) lor 1)
     | CConstruct (tag, fields) -> emit_initialize_block dest ~fields ~tag ~name:"adt"
     | rest ->
       printfn ppf ";;; TODO %s %d" __FUNCTION__ __LINE__;
@@ -1083,13 +1107,13 @@ let rec generate_body ppf body =
     (* log "  %s: dest=`%a`, expr = %a" __FUNCTION__ pp_dest dest ANF.pp_a x; *)
     match x with
     | AConst (Frontend.Parsetree.PConst_bool true) ->
-      printfn ppf "  mov qword %a, 1" pp_dest dest
+      printfn ppf "  mov qword %a, 2" pp_dest dest
     | AConst (Frontend.Parsetree.PConst_bool false) | AUnit ->
       printfn ppf "  mov qword %a, 0" pp_dest dest
     | AConst (Frontend.Parsetree.PConst_int n) ->
-      printfn ppf "  mov qword %a,  %d" pp_dest dest n
+      printfn ppf "  mov qword %a,  %d" pp_dest dest ((n lsl 1) lor 1)
     | AConst (Frontend.Parsetree.PConst_char c) ->
-      printfn ppf "  mov qword %a,  %d" pp_dest dest (Char.code c)
+      printfn ppf "  mov qword %a,  %d" pp_dest dest ((Char.code c lsl 1) lor 1)
     | APrimitive ("print", 1) ->
       emit_alloc_closure ppf ~fname:(Ident.ident "rukaml_print_int_kaml" 0) ~argc:1;
       printfn ppf "  mov %a, rax" pp_dest dest
@@ -1502,6 +1526,11 @@ let emit_global_function ppf name body =
       printfn ppf "  pop rsi           ; pass argv to main";
       printfn ppf "  pop rdi           ; pass argc to main" (* <<< *));
     generate_body ppf body;
+    if Toplevel.is_main name
+    then
+      (* main's return value becomes the process exit code via the C runtime's
+         __libc_start_main, which expects an untagged C int. Untag it here. *)
+      printfn ppf "  shr rax, 1 ; untag exit code";
     if List.mem r9 to_save then printfn ppf "  mov r14, [rbp-%d]" (8 * amount_args_to_save);
     if to_save_with_pad <> 0 then printfn ppf "  add rsp, %d" (8 * to_save_with_pad);
     Addr_of_local.remove_args names;
@@ -1547,6 +1576,7 @@ section .text
           call sq
           add rsp, 8
           mov rdi, rax    ; rdi stores return code
+          shr rdi, 1      ; untag
           mov rax, 60     ; exit syscall
           syscall|}
     else if wrap_main_into_start
@@ -1559,7 +1589,7 @@ section .text
               push    rbp
               mov     rbp, rsp   ; prologue
               call main
-              mov rdi, rax    ; rdi stores return code
+              mov rdi, rax    ; rdi stores return code (already untagged by main)
               mov rax, 60     ; exit syscall
               syscall|};
     let open Compile_lib in

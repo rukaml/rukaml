@@ -54,7 +54,7 @@ section .bss
               push    rbp
               mov     rbp, rsp   ; prologue
               call main
-              mov rdi, rax    ; rdi stores return code
+              mov rdi, rax    ; rdi stores return code (already untagged by main)
               mov rax, 60     ; exit syscall
               syscall
 section .text
@@ -84,13 +84,13 @@ main:
   call rukaml_alloc_block
   add rsp, -8*2 ; push array
   mov qword [rsp], rax
-  mov qword rsi,  1
+  mov qword rsi,  3
   mov qword rdi, [rsp] ; get array
   mov qword [rdi+8*0], rsi ; set field of array
-  mov qword rsi,  2
+  mov qword rsi,  5
   mov qword rdi, [rsp] ; get array
   mov qword [rdi+8*1], rsi ; set field of array
-  mov qword rsi,  3
+  mov qword rsi,  7
   mov qword rdi, [rsp] ; get array
   mov qword [rdi+8*2], rsi ; set field of array
   mov rax, [rsp]
@@ -103,5 +103,6 @@ main:
   call rukaml_print_int
   mov rax, rax
   add rsp, 8*2 ; deallocate local variables temp2, temp1
+  shr rax, 1 ; untag exit code
   pop rbp
   ret  ;;;; main

@@ -33,7 +33,7 @@ static uint64_t log_level = 0;
 #if __amd64__
 typedef int64_t rukaml_int_t;
 typedef uint64_t rukaml_uint_t;
-#define Int_val(n) ((int64_t)n)
+#define Int_val(n) (((int64_t)(n)) >> 1)
 const size_t rukaml_word_size = 8;
 #define PRIxVAL "lx"
 #define PRIdVAL "ld"
@@ -42,7 +42,7 @@ const size_t rukaml_word_size = 8;
 #define SIZE(ptr) (*((uint64_t *)ptr - 1) >> 10)
 #define TAG(ptr) (*((uint64_t *)ptr - 1) & 0xFF)
 
-#define Val_int(n) ((value)n) // todo: add other values from rv64 backend
+#define Val_int(n) ((value)((((int64_t)(n)) << 1) | 1))
 
 #define Set_field(dest, idx, newval) *((value *)dest + idx) = newval
 #define Field(dest, idx) *((value *)dest + idx)
@@ -254,12 +254,17 @@ void rukaml_initialize(uint64_t ebp, int argc, char **argv) {
   ; // otherwise GC may collect its block.
 }
 
+// The alignment check keeps tagged immediates (which are odd) from being
+// mistaken for heap blocks when their numeric value happens to fall inside a
+// bank's address range.
 static bool is_old_bank(uint64_t *ptr) {
-  return GC.main_bank <= ptr && ptr < GC.main_bank_fin;
+  return ((uint64_t)ptr & 7) == 0 && GC.main_bank <= ptr &&
+         ptr < GC.main_bank_fin;
 }
 
 static bool is_backup_bank(uint64_t *ptr) {
-  return GC.backup_bank <= ptr && ptr < GC.backup_bank_fin;
+  return ((uint64_t)ptr & 7) == 0 && GC.backup_bank <= ptr &&
+         ptr < GC.backup_bank_fin;
 }
 
 void dfs(uint64_t *allocated, uint64_t *root) {
@@ -304,7 +309,7 @@ void rukaml_gc_compact(uint64_t rsp) {
   logGC("begin stack walking\n");
   for (uint64_t cur = GC.ebp; cur >= rsp; cur -= 8) {
     uint64_t *obj = *((uint64_t **)cur);
-    if (GC.main_bank <= obj && obj < GC.main_bank_fin) {
+    if (is_old_bank(obj)) {
       if (SIZE(obj) > HEAP_SIZE)
         continue;
 
@@ -353,22 +358,15 @@ void rukaml_print_alloc_closure_count(void) {
   fflush(stdout);
 }
 
-// TODO: implement tagged int's to distinguish immediate values from heap blocks
-// properly
-
-// good implementation:
-// #define IS_IMM(v) (((uint64_t)(v) & 1) == 1)
-// #define IS_BLOCK(v) (((uint64_t)(v) & 1) == 0)
-// #define BOX_IMM(v) (((int64_t)(v) << 1) | 1)
-// #define UNBOX_IMM(v) (((int64_t)(v) >> 1))
-
-// bad implementation:
+// Values are either tagged immediates (odd, or 0/2 for unit/false/true) or
+// pointers to 8-byte-aligned heap blocks.
 #define IS_BLOCK(v)                                                            \
-  (is_backup_bank((uint64_t *)v) || is_old_bank((uint64_t *)v))
+  ((((uint64_t)(v)) & 1) == 0 &&                                               \
+   (is_backup_bank((uint64_t *)v) || is_old_bank((uint64_t *)v)))
 #define IS_IMM(v) (!IS_BLOCK(v))
 
 void rukaml_print_int(int64_t x) {
-  printf("%s %ld\n", __func__, x);
+  printf("%s %ld\n", __func__, Int_val(x));
   fflush(stdout);
 }
 
@@ -386,7 +384,7 @@ void **rukaml_array_stdin(void) {
   void **arr = rukaml_alloc_block(size, Array_tag);
 
   for (int i = 0; i < size; i++) {
-    arr[i] = (void *)((size_t)(buf[i]));
+    arr[i] = (void *)Val_int((int64_t)(uint8_t)buf[i]);
   }
   return arr;
 }
@@ -397,7 +395,7 @@ void **rukaml_array_read_in(void **str) {
     ;
   char path[len];
   for (int i = 0; i < len; i++) {
-    path[i] = (char)((size_t)str[i]);
+    path[i] = (char)Int_val(str[i]);
   }
 
   FILE *fp = fopen(path, "r");
@@ -413,9 +411,8 @@ void **rukaml_array_read_in(void **str) {
 
   for (int i = 0; i < size; i++) {
     int c = fgetc(fp);
-    arr[i] = (void *)((int64_t)(c));
+    arr[i] = (void *)Val_int((int64_t)(uint8_t)c);
   }
-  fread(arr, sizeof(void *), size, fp);
   fclose(fp);
   return arr;
 }
@@ -423,6 +420,7 @@ void **rukaml_array_read_in(void **str) {
 void rukaml_array_set(void **arr, uint64_t n, void *a) {
   assert(is_backup_bank((value)arr) || is_old_bank(((value)arr)));
 
+  n = Int_val(n);
   assert(TAG(arr) == Array_tag);
   if (n >= SIZE(arr)) {
     fprintf(stderr, "Index out of bounds");
@@ -489,23 +487,28 @@ void *rukaml_alloc_block(uint64_t size, uint64_t tag) {
 }
 
 uint64_t rukaml_block_tag(void **obj) {
-  // constant adt variants are lowered to int (TODO: adjust for tagged ones)
+  // nullary constructors are lowered to tagged ints, so an immediate already
+  // carries its (tagged) tag; blocks expose their header tag, re-tagged.
   if (IS_IMM(obj)) {
     return (uint64_t)(obj);
   }
 
-  return TAG(obj);
+  return (uint64_t)Val_int((int64_t)TAG(obj));
 }
 
 uint64_t rukaml_block_size(void **obj) {
-  return SIZE(obj);
+  return (uint64_t)Val_int((int64_t)SIZE(obj));
 }
 
 void *rukaml_block_nth(void **obj, uint64_t n) {
+  n = Int_val(n);
   return obj[n];
 }
 
-void *rukaml_field(void **obj, uint64_t n) { return obj[n]; }
+void *rukaml_field(void **obj, uint64_t n) {
+  n = Int_val(n);
+  return obj[n];
+}
 
 void *rukaml_alloc_closure(void *func, int32_t argsc) {
   assert(func != NULL);
@@ -672,17 +675,18 @@ char rukaml_string_nth_imm(value str, uint64_t n) {
   return ((char *)str)[n];
 }
 
-char rukaml_string_nth(void **str, uint64_t n) {
-  return rukaml_string_nth_imm((value)str, n);
+uint64_t rukaml_string_nth(void **str, uint64_t n) {
+  return (uint64_t)Val_int((int64_t)(uint8_t)rukaml_string_nth_imm((value)str,
+                                                                    Int_val(n)));
 }
 
-char rukaml_string_len(void **str) {
-  return rukaml_string_len_imm((value)str);
+uint64_t rukaml_string_len(void **str) {
+  return (uint64_t)Val_int((int64_t)rukaml_string_len_imm((value)str));
 }
 
 uint64_t rukaml_list_length(void **ls) {
   for (uint64_t size = 0;; ++size) {
-    if (ls == 0) // [] lowered to int. TODO: adjust for tagged ints
+    if (ls == Val_int(0)) // [] is the nullary ctor of tag 0, i.e. tagged int 1
     {
       return size;
     } else if (IS_BLOCK(ls) && (TAG(ls) == 1) &&
@@ -705,15 +709,15 @@ void **rukaml_string_of_char_list(void **chs) {
   assert(rukaml_string_len_imm((void **)block) == chars_n);
 
   for (size_t n = 0; n < chars_n; ++n) {
-    assert(TAG(chs) == 1);                             // tag of ( :: )
-    ((char *)(block))[n] = (char)((uint64_t)(chs[0])); // get head
-    chs = (void **)(chs[1]);                           // get next list node
+    assert(TAG(chs) == 1);                       // tag of ( :: )
+    ((char *)(block))[n] = (char)Int_val(chs[0]); // get head (untag char)
+    chs = (void **)(chs[1]);                     // get next list node
   }
 
   return (void **)block;
 }
 
-bool rukaml_string_equal(void **left, void **right) {
+uint64_t rukaml_string_equal(void **left, void **right) {
   if (left == NULL) {
     mk_err_fatal("unexpected null");
   }
@@ -731,10 +735,10 @@ bool rukaml_string_equal(void **left, void **right) {
   }
 
   if (rukaml_string_len_imm(left) != rukaml_string_len_imm(right)) {
-    return false;
+    return 0;
   }
 
-  return memcmp(left, right, rukaml_string_len_imm(left)) == 0;
+  return memcmp(left, right, rukaml_string_len_imm(left)) == 0 ? 2 : 0;
 }
 void *rukaml_stdin(void) { return (void *)stdin; }
 
@@ -795,19 +799,19 @@ void rukaml_close_channel(void *channel) {
 }
 
 int64_t rukaml_input_char(void *channel) {
-  return fgetc((FILE *)channel);
+  return (int64_t)Val_int((int64_t)(uint8_t)fgetc((FILE *)channel));
 }
 
 int64_t rukaml_end_of_input(void *channel) {
   int ch = fgetc((FILE *)channel);
 
   if (ch == EOF) {
-    return true;
+    return 2; // tagged true
   }
 
   ungetc(ch, (FILE *)channel);
 
-  return false;
+  return 0; // tagged false
 }
 
 void rukaml_fwrite_string(FILE *dest, value str) {
@@ -1078,24 +1082,24 @@ void *rukaml_alloc_sprintf_closure(void **fmt) {
 
 uint64_t rukaml_equal_struct(void **left, void **right) {
   if (IS_IMM(left) && IS_IMM(right)) {
-    return left == right;
+    return left == right ? 2 : 0;
   }
 
   if (IS_IMM(left) || IS_IMM(right)) {
-    return false;
+    return 0;
   }
 
   if ((TAG(left) != TAG(right)) || (SIZE(left) != SIZE(right))) {
-    return false;
+    return 0;
   }
 
   for (size_t n = 0; n < SIZE(left); n++) {
     if (!rukaml_equal_struct((void **)(left[n]), (void **)(right[n]))) {
-      return false;
+      return 0;
     }
   }
 
-  return true;
+  return 2;
 }
 
 uint64_t rukaml_trace_val(void *) {

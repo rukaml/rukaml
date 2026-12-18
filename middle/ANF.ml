@@ -356,8 +356,6 @@ let substitute ~where ident1 (rhs : c_expr) : expr =
     log "  SubstituteI %a ~~> %a" Ident.pp ident1 pp_c rhs;
     log "  inside @[%a@]" pp_a x;
     match x with
-    | AConst (PConst_bool true) -> AConst (PConst_int 1)
-    | AConst (PConst_bool false) -> AConst (PConst_int 0)
     | (APrimitive _ | AConst _ | AUnit) as i -> i
     | AArray is -> AArray (List.map helperi is)
     | ALam (apat, e) -> ALam (apat, helper e)

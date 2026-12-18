@@ -54,7 +54,7 @@ section .bss
               push    rbp
               mov     rbp, rsp   ; prologue
               call main
-              mov rdi, rax    ; rdi stores return code
+              mov rdi, rax    ; rdi stores return code (already untagged by main)
               mov rax, 60     ; exit syscall
               syscall
 section .text
@@ -85,16 +85,16 @@ main:
   call rukaml_alloc_block
   add rsp, -8*2 ; push array
   mov qword [rsp], rax
-  mov qword rsi,  1
+  mov qword rsi,  3
   mov qword rdi, [rsp] ; get array
   mov qword [rdi+8*0], rsi ; set field of array
-  mov qword rsi,  4
+  mov qword rsi,  9
   mov qword rdi, [rsp] ; get array
   mov qword [rdi+8*1], rsi ; set field of array
-  mov qword rsi,  3
+  mov qword rsi,  7
   mov qword rdi, [rsp] ; get array
   mov qword [rdi+8*2], rsi ; set field of array
-  mov qword rsi,  3
+  mov qword rsi,  7
   mov qword rdi, [rsp] ; get array
   mov qword [rdi+8*3], rsi ; set field of array
   mov rax, [rsp]
@@ -103,12 +103,12 @@ main:
   add rsp, -8*4
   mov qword rdx, [rbp-8] ; access local var "temp1" [1/2]
   mov qword rdi, rdx  ; access local var "temp1" [2/2]
-  mov qword rsi,  1
-  mov qword rdx,  42
+  mov qword rsi,  3
+  mov qword rdx,  85
   call rukaml_array_set
   add rsp, 8*4
   mov [rbp-16], rax
-  mov qword rsi,  1
+  mov qword rsi,  3
   mov rdi, [rbp-8]
   call rukaml_block_nth
   mov [rbp-24], rax
@@ -117,5 +117,6 @@ main:
   mov rax, rax
   add rsp, 8 ; deallocate padding for locals
   add rsp, 8*3 ; deallocate local variables temp4, temp2, temp1
+  shr rax, 1 ; untag exit code
   pop rbp
   ret  ;;;; main
