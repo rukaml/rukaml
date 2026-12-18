@@ -54,7 +54,7 @@ section .bss
               push    rbp
               mov     rbp, rsp   ; prologue
               call main
-              mov rdi, rax    ; rdi stores return code
+              mov rdi, rax    ; rdi stores return code (already untagged by main)
               mov rax, 60     ; exit syscall
               syscall
 section .text
@@ -68,12 +68,12 @@ large_id74:
   mov qword rdx, [rbp-8]
   cmp rdx, 0
   je lab_then_9
-  mov rdi, 0
+  mov rdi, 1
   call rukaml_print_int
   mov qword rax, 0
   jmp lab_endif_10
 lab_then_9:
-  mov rdi, 1
+  mov rdi, 3
   call rukaml_print_int
   mov qword rax, 0
 lab_endif_10:
@@ -102,17 +102,17 @@ main:
   pop rsi           ; pass argv to main
   pop rdi           ; pass argc to main
   sub rsp, 8*4 ; allocate for local variables temp6, temp5, temp8, temp4
-  mov rdi, 42
+  mov rdi, 85
   call rukaml_print_int
   mov qword [rbp-16], 0
-  mov qword [rbp-8],  1
+  mov qword [rbp-8], 2
   mov qword rdx, [rbp-8]
   cmp rdx, 0
   je lab_then_11
   mov qword [rbp-24], 0
   jmp lab_endif_12
 lab_then_11:
-  mov qword [rbp-24], 1
+  mov qword [rbp-24], 2
 lab_endif_12:
   mov qword rdx, [rbp-24]
   cmp rdx, 0
@@ -120,7 +120,7 @@ lab_endif_12:
   mov qword [rbp-32], 0
   jmp lab_endif_14
 lab_then_13:
-  mov qword [rbp-32], 1
+  mov qword [rbp-32], 2
 lab_endif_14:
   sub rsp, 8*1 ; Computing args to call large_id74
   mov qword r8, [rbp-32]  ; arg "temp6"
@@ -130,5 +130,6 @@ lab_endif_14:
   call large_id74
   mov rax, rax
   add rsp, 8*4 ; deallocate local variables temp6, temp5, temp8, temp4
+  shr rax, 1 ; untag exit code
   pop rbp
   ret  ;;;; main

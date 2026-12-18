@@ -76,7 +76,7 @@
       (if (temp20 = 0)
       then let temp21 = block_nth temp1 1 in
            (if (temp21 = 0)
-           then 1
+           then true
            else let temp10 = block_nth temp1 0 in
                 let temp18 = block_tag temp10  in
                 (if (temp18 = 1)
@@ -91,9 +91,9 @@
                           let temp4 = temp3 temp12  in
                           (if temp4
                           then equal item_eq temp17 temp13
-                          else 0)
-                     else 0)
-                else 0))
+                          else false)
+                     else false)
+                else false))
       else let temp10 = block_nth temp1 0 in
            let temp18 = block_tag temp10  in
            (if (temp18 = 1)
@@ -108,9 +108,9 @@
                      let temp4 = temp3 temp12  in
                      (if temp4
                      then equal item_eq temp17 temp13
-                     else 0)
-                else 0)
-           else 0))
+                     else false)
+                else false)
+           else false))
 
 
   $ run << EOF
@@ -121,12 +121,12 @@
   > EOF
   let rec exists pred ls =
     (if (ls = 0)
-    then 0
+    then false
     else let hd = block_nth ls 0 in
          let tl = block_nth ls 1 in
          let temp2 = pred hd  in
          (if temp2
-         then 1
+         then true
          else exists pred tl))
 
   $ run << EOF
@@ -137,13 +137,13 @@
   > EOF
   let rec forall pred ls =
     (if (ls = 0)
-    then 1
+    then true
     else let hd = block_nth ls 0 in
          let tl = block_nth ls 1 in
          let temp2 = pred hd  in
          (if temp2
          then forall pred tl
-         else 0))
+         else false))
 
 
   $ run << EOF

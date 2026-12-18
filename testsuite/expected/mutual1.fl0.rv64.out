@@ -44,11 +44,12 @@ odd:
   tail even
   beq zero, zero, lab_fin_22
 lab_then_21:
-  li a0, 0
+  mv a0, zero
 lab_fin_22:
   beq zero, zero, lab_fin_20
 lab_then_19:
-  li a0, 1
+  li t0, 1
+  mv a0, t0
 lab_fin_20:
   ld s0, (sp)
   ld s1, 8(sp)
@@ -93,11 +94,12 @@ even:
   tail odd
   beq zero, zero, lab_fin_26
 lab_then_25:
-  li a0, 0
+  mv a0, zero
 lab_fin_26:
   beq zero, zero, lab_fin_24
 lab_then_23:
-  li a0, 1
+  li t0, 1
+  mv a0, t0
 lab_fin_24:
   ld s0, (sp)
   ld s1, 8(sp)

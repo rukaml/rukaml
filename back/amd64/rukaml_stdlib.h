@@ -33,8 +33,9 @@ int64_t rukaml_input_char (void *channel);
 int64_t rukaml_end_of_input (void *channel);
 
 void **rukaml_string_of_char_list (void **chs);
-bool rukaml_string_equal (void **left, void **right);
-char rukaml_string_nth (void **str, uint64_t n);
+uint64_t rukaml_string_equal (void **left, void **right);
+uint64_t rukaml_string_nth (void **str, uint64_t n);
+uint64_t rukaml_string_len (void **str);
 
 void *rukaml_alloc_printf_closure (void **fmt);
 void *rukaml_alloc_fprintf_closure (void *out_channel, void **fmt);
