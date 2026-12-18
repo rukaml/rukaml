@@ -81,20 +81,28 @@ module Target = struct
       {|
 (rule
   (target %s)
-  (deps %s %s)
+  (deps %s)
   (mode (promote (until-clean) (into exe)))
   (action (system "%s %%{deps} -o %%{target}")))
 |}
   ;;
 
-  (** Link object file with runtime to produce executable *)
+  (** Link object file with runtime to produce executable. [extra] are
+      additional link inputs (e.g. the OCaml GC static archive for amd64)
+      placed between the runtime and the generated object file. *)
   let link tgt (input : [ `Assemble ] art_located) ~(runtime : Path.t)
+      ~(extra : Path.t list)
     : [ `Link ] art option
     =
     let* cmd = tgt.link_cmd in
     let name = String.chop_suffix_if_exists input.art.name ~suffix:".o" ^ ".exe" in
     let input = Path.append_part input.dir input.art.name in
-    let rule = spf link_rule name (Path.to_string runtime) (Path.to_string input) cmd in
+    let deps =
+      String.concat ~sep:" "
+        ((Path.to_string runtime :: List.map extra ~f:Path.to_string)
+         @ [ Path.to_string input ])
+    in
+    let rule = spf link_rule name deps cmd in
     return { name; rule }
   ;;
 
@@ -386,9 +394,20 @@ module Test = struct
       in
       let runtime = Path.of_string (spf "back/%s/rukaml_stdlib.o" tgt.name) in
       let runtime = Path.append Path.dot_dot @@ Path.append root runtime in
+      (* The amd64 backend links the vendored OCaml GC static archive. *)
+      let extra =
+        if String.equal tgt.name "amd64"
+        then
+          [
+            Path.append Path.dot_dot
+              (Path.append root (Path.of_string "back/amd64/ocaml_gc.a"));
+          ]
+        else []
+      in
       (* link only if assemble succeeded *)
       let linked =
-        assembled >>= fun art -> Target.link tgt { dir = Path.dot; art } ~runtime
+        assembled
+        >>= fun art -> Target.link tgt { dir = Path.dot; art } ~runtime ~extra
       in
       let artifacts =
         Option.value_map linked ~default:artifacts ~f:(fun art -> art.rule :: artifacts)
