@@ -158,7 +158,7 @@ module Addr_of_local = struct
     (* Counting from 0 *)
     if index < amount_args_in_regs
     then ROffset (rbp, -8 * (!args_pos + index))
-    else ROffset (r14, 8 * (index - amount_args_in_regs))
+    else ROffset (r13, 8 * (index - amount_args_in_regs))
   ;;
 
   let put_arg_by_index index =
@@ -434,7 +434,7 @@ let is_tailcall = function
 let deallocate_frame_for_tailcall ppf busy_by_locals =
   let maybe_load_callee_saved_args () =
     if Hashtbl.length Addr_of_local.args > amount_args_in_regs
-    then printfn ppf "  mov r14, [rbp-%d]" (8 * amount_args_to_save)
+    then printfn ppf "  mov r13, [rbp-%d]" (8 * amount_args_to_save)
   in
   let stack_for_my_args =
     min amount_args_to_save (round_up_to_2 (Hashtbl.length Addr_of_local.args))
@@ -1511,8 +1511,8 @@ let emit_global_function ppf name body =
       then printfn ppf "  mov %a, %a" pp_reg (Addr_of_local.use_arg_by_index i) pp_reg reg);
     if List.mem r9 to_save
     then (
-      printfn ppf "  mov [rbp-%d], r14" (8 * amount_args_to_save);
-      printfn ppf "  mov r14, r9");
+      printfn ppf "  mov [rbp-%d], r13" (8 * amount_args_to_save);
+      printfn ppf "  mov r13, r9");
     if Toplevel.is_main name
     then (
       (* >>> TODO : move it to _start *)
@@ -1531,7 +1531,7 @@ let emit_global_function ppf name body =
       (* main's return value becomes the process exit code via the C runtime's
          __libc_start_main, which expects an untagged C int. Untag it here. *)
       printfn ppf "  shr rax, 1 ; untag exit code";
-    if List.mem r9 to_save then printfn ppf "  mov r14, [rbp-%d]" (8 * amount_args_to_save);
+    if List.mem r9 to_save then printfn ppf "  mov r13, [rbp-%d]" (8 * amount_args_to_save);
     if to_save_with_pad <> 0 then printfn ppf "  add rsp, %d" (8 * to_save_with_pad);
     Addr_of_local.remove_args names;
     print_epilogue ppf (Format.asprintf "%a" Toplevel.pp_label_exn name))
