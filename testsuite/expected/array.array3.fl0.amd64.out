@@ -75,15 +75,20 @@ main:
   mov rsi, [rsp+8]  ; argc (for Sys.argv initialization)
   mov rdx, [rsp]    ; argv (for Sys.argv initialization)
   call rukaml_initialize
+  gc_ret_1:
+  gc_ret_2:
   call rukaml_init_global_immediates
+  gc_ret_3:
+  gc_ret_4:
   pop rsi           ; pass argv to main
   pop rdi           ; pass argc to main
-  sub rsp, 8*3 ; allocate for local variables temp4, temp3, temp1
+  sub rsp, 24 ; allocate for local variables temp4, temp3, temp1
   sub rsp, 8 ; allocate padding for locals
   mov rdi, 4 ; array size
   mov rsi, 1 ; array tag
   call rukaml_alloc_block
-  add rsp, -8*2 ; push array
+  gc_ret_5:
+  sub rsp, 16 ; push array
   mov qword [rsp], rax
   mov qword rsi,  97
   mov qword rdi, [rsp] ; get array
@@ -98,19 +103,174 @@ main:
   mov qword rdi, [rsp] ; get array
   mov qword [rdi+8*3], rsi ; set field of array
   mov rax, [rsp]
-  add rsp, 8*2 ; pop array
+  add rsp, 16 ; pop array
   mov [rbp-8], rax
   mov qword rsi,  1
   mov rdi, [rbp-8]
   call rukaml_block_nth
+  gc_ret_6:
   mov [rbp-16], rax
   mov r11, [rbp-16]
   mov [rbp-24], r11
   mov rdi, [rbp-24]
   call rukaml_print_int
+  gc_ret_7:
   mov rax, rax
   add rsp, 8 ; deallocate padding for locals
-  add rsp, 8*3 ; deallocate local variables temp4, temp3, temp1
+  add rsp, 24 ; deallocate local variables temp4, temp3, temp1
   shr rax, 1 ; untag exit code
   pop rbp
   ret  ;;;; main
+section .data
+GLOBAL caml_frametable
+caml_frametable:
+  dq frametable
+  dq 0
+frametable:
+  dq 7
+  dq gc_ret_1
+  dw 32
+  dw 16
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 25
+  align 8
+  dq gc_ret_2
+  dw 32
+  dw 16
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 25
+  align 8
+  dq gc_ret_3
+  dw 32
+  dw 16
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 25
+  align 8
+  dq gc_ret_4
+  dw 32
+  dw 16
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 25
+  align 8
+  dq gc_ret_5
+  dw 48
+  dw 18
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 24
+  dw 25
+  dw 32
+  align 8
+  dq gc_ret_6
+  dw 48
+  dw 18
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 24
+  dw 25
+  dw 32
+  align 8
+  dq gc_ret_7
+  dw 48
+  dw 18
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 24
+  dw 25
+  dw 32
+  align 8
