@@ -8,18 +8,6 @@
 
 #include "rukaml.h"
 
-/* #define clean_errno() (errno == 0 ? "None" : strerror(errno))
-#define log_error(M, ...) fprintf(stderr, "[ERROR] (%s:%d: errno: %s) " M "\n", __FILE__, __LINE__, clean_errno(), ##__VA_ARGS__)
-#define assertf(A, M, ...)       \
-  if (!(A))                      \
-  {                              \
-    log_error(M, ##__VA_ARGS__); \
-    fflush(stderr);              \
-    assert(A);                   \
-  } */
-
-// #define DEBUG
-
 #define HEADER(size, tag) ((uint64_t)((size << 10u) + (tag % 256u)))
 #define SIZE(ptr) (*((uint64_t *)ptr - 1) >> 10)
 #define TAG(ptr) (*((uint64_t *)ptr - 1) & 0xFF)
@@ -111,61 +99,17 @@ void myputc(int x)
   fflush(stdout);
 }
 
-typedef void *(*fun0)(void);
-typedef void *(*fun1)(void *);
-typedef void *(*fun2)(void *, void *);
-typedef void *(*fun3)(void *, void *, void *);
-typedef void *(*fun4)(void *, void *, void *, void *);
-typedef void *(*fun5)(void *, void *, void *, void *, void *);
-typedef void *(*fun6)(void *, void *, void *, void *, void *, void *);
-typedef void *(*fun7)(void *, void *, void *, void *, void *, void *, void *);
-typedef void *(*fun8)(void *, void *, void *, void *, void *, void *, void *, void *);
-typedef void *(*fun9)(void *, void *, void *, void *, void *, void *, void *, void *, void *);
-typedef void *(*fun10)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
-typedef void *(*fun11)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
-typedef void *(*fun12)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
-typedef void *(*fun13)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
-typedef void *(*fun14)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
-typedef void *(*fun15)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
-typedef void *(*fun16)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
-
-void *rukaml_apply0(void *f)
-{
-  fun0 foo = (fun0)f;
-  return foo();
-}
-
-void *rukaml_apply1(void *f, void *arg1)
-{
-  fun1 foo = (fun1)f;
-  return foo(arg1);
-}
-
-void *rukaml_apply2(void *f, void *arg1, void *arg2)
-{
-  fun2 foo = (fun2)f;
-  return foo(arg1, arg2);
-}
-
-void *rukaml_apply3(void *f, void *arg1, void *arg2, void *arg3)
-{
-  fun3 foo = (fun3)f;
-  return foo(arg1, arg2, arg3);
-}
-
-void *rukaml_apply4(void *f, void *arg1, void *arg2, void *arg3, void *arg4)
-{
-  fun4 foo = (fun4)f;
-  return foo(arg1, arg2, arg3, arg4);
-}
-
 typedef struct
 {
-  void *code;
-  int32_t argsc; // TODO(Kakadu): uint32_t or byte ???
+  void *code;          /* f$any entry point */
+  int32_t argsc;       /* total arity */
   int32_t args_received;
   void *args[0];
 } rukaml_closure;
+
+/* Uniform entry: closure, five register args, the rest in [extra]. */
+typedef int64_t (*rukaml_any)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+                              int64_t *);
 
 rukaml_closure *copy_closure(rukaml_closure *src)
 {
@@ -309,6 +253,9 @@ void *rukaml_string_of_char_list(void *chs)
   return block;
 }
 
+static void flatten_args(int64_t *dst, int64_t n, int64_t a0, int64_t a1,
+                         int64_t a2, int64_t a3, int64_t a4, int64_t *extra);
+
 static uint64_t eval_fmt_arity(void *fmt)
 {
   assert(is_block(fmt) && TAG(fmt) == String_tag);
@@ -332,11 +279,12 @@ static uint64_t eval_fmt_arity(void *fmt)
   return arity;
 }
 
-static void fprintf_impl(FILE *dest, void *fmt, va_list args)
+static void fprintf_impl(FILE *dest, void *fmt, const int64_t *args)
 {
   assert(dest != NULL);
   assert(is_block(fmt) && TAG(fmt) == String_tag);
   uint64_t fmt_len = string_len_imm((void **)fmt);
+  uint64_t ai = 0;
   for (uint64_t pos = 0; pos < fmt_len; pos++) {
     unsigned char ch = ((unsigned char *)fmt)[pos];
     if (ch != '%') {
@@ -349,34 +297,34 @@ static void fprintf_impl(FILE *dest, void *fmt, va_list args)
     }
     switch (((unsigned char *)fmt)[pos]) {
     case 'a': {
-      void *pp_item = va_arg(args, void *);
-      void *item = va_arg(args, void *);
-      rukaml_applyN(pp_item, 2, dest, item);
+      int64_t pp_item = args[ai++];
+      int64_t item = args[ai++];
+      rukaml_applyN(pp_item, 2, (int64_t)(uintptr_t)dest, item, 0, 0, 0, NULL);
       break;
     }
     case 'b': {
-      uint64_t v = va_arg(args, uint64_t);
+      int64_t v = args[ai++];
       fputs(UNTAG(v) ? "true" : "false", dest);
       break;
     }
     case 'c': {
-      uint64_t v = va_arg(args, uint64_t);
+      int64_t v = args[ai++];
       fputc((int)UNTAG(v), dest);
       break;
     }
     case 'd': {
-      int64_t v = UNTAG(va_arg(args, uint64_t));
+      int64_t v = UNTAG(args[ai++]);
       fprintf(dest, "%lld", (long long)v);
       break;
     }
     case 's': {
-      void *str = va_arg(args, void *);
+      void *str = (void *)(uintptr_t)args[ai++];
       assert(is_block(str) && TAG(str) == String_tag);
       fwrite(str, 1, string_len_imm((void **)str), dest);
       break;
     }
     case 'x': {
-      uint64_t v = va_arg(args, uint64_t);
+      int64_t v = args[ai++];
       fprintf(dest, "%llx", (unsigned long long)UNTAG(v));
       break;
     }
@@ -390,24 +338,12 @@ static void fprintf_impl(FILE *dest, void *fmt, va_list args)
   }
 }
 
-void *rukaml_fprintf_wrap(void *out_channel, void *fmt, ...)
-{
-  va_list args;
-  va_start(args, fmt);
-  fprintf_impl((FILE *)out_channel, fmt, args);
-  va_end(args);
-  return NULL;
-}
-
-void *rukaml_sprintf_wrap(void *fmt, ...)
+static void *sprintf_impl(void *fmt, const int64_t *args)
 {
   assert(is_block(fmt) && TAG(fmt) == String_tag);
   FILE *tmp = tmpfile();
   if (tmp == NULL) abort();
-  va_list args;
-  va_start(args, fmt);
   fprintf_impl(tmp, fmt, args);
-  va_end(args);
   long bytes_n_long = ftell(tmp);
   if (bytes_n_long < 0) abort();
   uint64_t bytes_n = (uint64_t)bytes_n_long;
@@ -420,25 +356,57 @@ void *rukaml_sprintf_wrap(void *fmt, ...)
   return obj;
 }
 
-void *rukaml_alloc_fprintf_closure(void *out_channel, void *fmt)
+static int64_t fprintf_any(int64_t cl, int64_t a0, int64_t a1, int64_t a2,
+                           int64_t a3, int64_t a4, int64_t *extra)
 {
-  uint64_t arity = eval_fmt_arity(fmt);
-  if (arity == 0) return rukaml_fprintf_wrap(out_channel, fmt);
-  void *closure = rukaml_alloc_closure((void *)rukaml_fprintf_wrap, 2 + arity);
-  return rukaml_applyN(closure, 2, out_channel, fmt);
+  rukaml_closure *c = (rukaml_closure *)(uintptr_t)cl;
+  int64_t n = c->argsc;
+  int64_t stack_args[16] = {0};
+  int64_t *argv = n <= 16 ? stack_args : malloc(sizeof(int64_t) * (size_t)n);
+  if (!argv) abort();
+  flatten_args(argv, n, a0, a1, a2, a3, a4, extra);
+  fprintf_impl((FILE *)(uintptr_t)argv[0], (void *)(uintptr_t)argv[1], argv + 2);
+  if (argv != stack_args) free(argv);
+  return TAG_INT(0);
 }
 
-void *rukaml_alloc_printf_closure(void *fmt)
+static int64_t sprintf_any(int64_t cl, int64_t a0, int64_t a1, int64_t a2,
+                           int64_t a3, int64_t a4, int64_t *extra)
 {
-  return rukaml_alloc_fprintf_closure(stdout, fmt);
+  rukaml_closure *c = (rukaml_closure *)(uintptr_t)cl;
+  int64_t n = c->argsc;
+  int64_t stack_args[16] = {0};
+  int64_t *argv = n <= 16 ? stack_args : malloc(sizeof(int64_t) * (size_t)n);
+  if (!argv) abort();
+  flatten_args(argv, n, a0, a1, a2, a3, a4, extra);
+  void *obj = sprintf_impl((void *)(uintptr_t)argv[0], argv + 1);
+  if (argv != stack_args) free(argv);
+  return (int64_t)(uintptr_t)obj;
 }
 
-void *rukaml_alloc_sprintf_closure(void *fmt)
+int64_t rukaml_alloc_fprintf_closure(int64_t out_channel, int64_t fmt)
 {
-  uint64_t arity = eval_fmt_arity(fmt);
-  if (arity == 0) return rukaml_sprintf_wrap(fmt);
-  void *closure = rukaml_alloc_closure((void *)rukaml_sprintf_wrap, 1 + arity);
-  return rukaml_applyN(closure, 1, fmt);
+  uint64_t arity = eval_fmt_arity((void *)(uintptr_t)fmt);
+  if (arity == 0) {
+    fprintf_impl((FILE *)(uintptr_t)out_channel, (void *)(uintptr_t)fmt, NULL);
+    return TAG_INT(0);
+  }
+  void *closure = rukaml_alloc_closure((void *)fprintf_any, (int32_t)(2 + arity));
+  return rukaml_applyN((int64_t)(uintptr_t)closure, 2, out_channel, fmt, 0, 0, 0, NULL);
+}
+
+int64_t rukaml_alloc_printf_closure(int64_t fmt)
+{
+  return rukaml_alloc_fprintf_closure((int64_t)(uintptr_t)stdout, fmt);
+}
+
+int64_t rukaml_alloc_sprintf_closure(int64_t fmt)
+{
+  uint64_t arity = eval_fmt_arity((void *)(uintptr_t)fmt);
+  if (arity == 0)
+    return (int64_t)(uintptr_t)sprintf_impl((void *)(uintptr_t)fmt, NULL);
+  void *closure = rukaml_alloc_closure((void *)sprintf_any, (int32_t)(1 + arity));
+  return rukaml_applyN((int64_t)(uintptr_t)closure, 1, fmt, 0, 0, 0, 0, NULL);
 }
 
 void *rukaml_stdin(void) { return stdin; }
@@ -494,12 +462,11 @@ void rukaml_closure_count(void)
   fflush(stdout);
 }
 
-void *rukaml_alloc_closure(void *func, int32_t argsc)
+void *rukaml_alloc_closure(void *code, int32_t argsc)
 {
   allocated_closures++;
   rukaml_closure *ans = (rukaml_closure *)malloc(sizeof(rukaml_closure) + sizeof(void *) * argsc);
-  //  { .code = func, .argsc = argsc }
-  ans->code = func;
+  ans->code = code;
   ans->argsc = argsc;
   ans->args_received = 0;
   memset(ans->args, 0, argsc * sizeof(void *));
@@ -515,124 +482,63 @@ __attribute__((constructor)) static void rukaml_stdlib_init(void)
   setbuf(stdout, NULL);
 }
 
-void *rukaml_applyN(void *f, int32_t argc, ...)
+/* Copies [n] args from the register/extra layout into [dst]. */
+static void flatten_args(int64_t *dst, int64_t n, int64_t a0, int64_t a1,
+                         int64_t a2, int64_t a3, int64_t a4, int64_t *extra)
+{
+  const int64_t regs[5] = { a0, a1, a2, a3, a4 };
+  for (int64_t i = 0; i < n; i++)
+    dst[i] = i < 5 ? regs[i] : extra[i - 5];
+}
+
+int64_t rukaml_applyN(int64_t f, int64_t argc, int64_t a0, int64_t a1,
+                      int64_t a2, int64_t a3, int64_t a4, int64_t *extra)
 {
 #ifdef DEBUG
-  printf("%s argc = %u, closure = %p\n", __func__, argc, f);
+  printf("%s argc = %ld, closure = %p\n", __func__, (long)argc, (void *)f);
   fflush(stdout);
 #endif
-  rukaml_closure *orig = (rukaml_closure *)f;
-  assert(orig->args_received + argc <= orig->argsc);
+  rukaml_closure *orig = (rukaml_closure *)(uintptr_t)f;
+  int64_t arity = orig->argsc;
+  int64_t received = orig->args_received;
 
-  va_list argp;
-  va_start(argp, argc);
-
-  /* Fast path: a fresh closure applied to all of its arguments. */
-  if (orig->args_received == 0 && argc == orig->argsc && argc <= 4)
+  if (received + argc > arity)
   {
-    switch (argc)
-    {
-    case 0:
-      va_end(argp);
-      return rukaml_apply0(orig->code);
-    case 1: {
-      void *a0 = va_arg(argp, void *);
-      va_end(argp);
-      return rukaml_apply1(orig->code, a0);
-    }
-    case 2: {
-      void *a0 = va_arg(argp, void *);
-      void *a1 = va_arg(argp, void *);
-      va_end(argp);
-      return rukaml_apply2(orig->code, a0, a1);
-    }
-    case 3: {
-      void *a0 = va_arg(argp, void *);
-      void *a1 = va_arg(argp, void *);
-      void *a2 = va_arg(argp, void *);
-      va_end(argp);
-      return rukaml_apply3(orig->code, a0, a1, a2);
-    }
-    default: {
-      void *a0 = va_arg(argp, void *);
-      void *a1 = va_arg(argp, void *);
-      void *a2 = va_arg(argp, void *);
-      void *a3 = va_arg(argp, void *);
-      va_end(argp);
-      return rukaml_apply4(orig->code, a0, a1, a2, a3);
-    }
-    }
+    fprintf(stderr, "over-application: arity %ld, received %ld, argc %ld\n",
+            (long)arity, (long)received, (long)argc);
+    abort();
   }
 
-  if (orig->args_received + argc == orig->argsc)
+  if (received + argc == arity)
   {
-    void *args[16];
-    int32_t received = orig->args_received;
-    for (int32_t i = 0; i < received; i++)
-    {
-      args[i] = orig->args[i];
-    }
-    for (int32_t i = 0; i < argc; i++)
-    {
-      args[received + i] = va_arg(argp, void *);
-    }
-    va_end(argp);
-    switch (orig->argsc)
-    {
-    case 0:
-      return rukaml_apply0(orig->code);
-    case 1:
-      return rukaml_apply1(orig->code, args[0]);
-    case 2:
-      return rukaml_apply2(orig->code, args[0], args[1]);
-    case 3:
-      return rukaml_apply3(orig->code, args[0], args[1], args[2]);
-    case 4:
-      return rukaml_apply4(orig->code, args[0], args[1], args[2], args[3]);
-    case 5:
-      return ((fun5)orig->code)(args[0], args[1], args[2], args[3], args[4]);
-    case 6:
-      return ((fun6)orig->code)(args[0], args[1], args[2], args[3], args[4], args[5]);
-    case 7:
-      return ((fun7)orig->code)(args[0], args[1], args[2], args[3], args[4], args[5], args[6]);
-    case 8:
-      return ((fun8)orig->code)(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
-    case 9:
-      return ((fun9)orig->code)(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8]);
-    case 10:
-      return ((fun10)orig->code)(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9]);
-    case 11:
-      return ((fun11)orig->code)(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10]);
-    case 12:
-      return ((fun12)orig->code)(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10], args[11]);
-    case 13:
-      return ((fun13)orig->code)(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10], args[11], args[12]);
-    case 14:
-      return ((fun14)orig->code)(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10], args[11], args[12], args[13]);
-    case 15:
-      return ((fun15)orig->code)(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10], args[11], args[12], args[13], args[14]);
-    case 16:
-      return ((fun16)orig->code)(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10], args[11], args[12], args[13], args[14], args[15]);
-    default:
-      fprintf(stderr, "closure arity %d is unsupported\n", orig->argsc);
-      abort();
-    }
+    int64_t n = arity < 5 ? 5 : arity;
+    int64_t stack_args[16];
+    int64_t *all = n <= 16 ? stack_args : malloc(sizeof(int64_t) * (size_t)n);
+    if (!all) abort();
+    for (int64_t i = 0; i < received; i++)
+      all[i] = (int64_t)(uintptr_t)orig->args[i];
+    flatten_args(all + received, argc, a0, a1, a2, a3, a4, extra);
+    /* [f$any] never reads the padding, but keep it defined. */
+    for (int64_t i = arity; i < 5; i++) all[i] = 0;
+    rukaml_any code = (rukaml_any)orig->code;
+    int64_t rez = code(f, all[0], all[1], all[2], all[3], all[4], all + 5);
+    if (all != stack_args) free(all);
+    return rez;
   }
 
-  rukaml_closure *f_closure = copy_closure(orig);
-  for (int32_t i = 0; i < argc; i++)
-  {
-    void *arg1 = va_arg(argp, void *);
-    f_closure->args[f_closure->args_received++] = arg1;
-  }
+  rukaml_closure *ans = copy_closure(orig);
+  int64_t stack_args[16];
+  int64_t *incoming = argc <= 16 ? stack_args : malloc(sizeof(int64_t) * argc);
+  if (!incoming) abort();
+  flatten_args(incoming, argc, a0, a1, a2, a3, a4, extra);
+  for (int64_t i = 0; i < argc; i++)
+    ans->args[ans->args_received++] = (void *)(uintptr_t)incoming[i];
+  if (incoming != stack_args) free(incoming);
 #ifdef DEBUG
-  printf("\nf->arg_received = %u, f->argc = %u\n",
-         f_closure->args_received,
-         f_closure->argsc);
+  printf("\nf->arg_received = %u, f->argc = %u\n", ans->args_received, ans->argsc);
   fflush(stdout);
 #endif
-  va_end(argp);
-  return f_closure;
+  return (int64_t)(uintptr_t)ans;
 }
 
 #define RUKAML_PROF_MAX 256

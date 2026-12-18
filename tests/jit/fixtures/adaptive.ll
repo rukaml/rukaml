@@ -1,13 +1,23 @@
 declare i64 @rukaml_alloc_closure(i64, i64)
-declare i64 @rukaml_applyN(i64, i64, ...)
+declare i64 @rukaml_applyN(i64, i64, i64, i64, i64, i64, i64, i64)
 
 define i64 @inc(i64 %0) {
   %r = add i64 %0, 1
   ret i64 %r
 }
 
+define i64 @inc$any(i64 %cl, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %extra) {
+  %r = call i64 @inc(i64 %a0)
+  ret i64 %r
+}
+
 define i64 @dec(i64 %0) {
   %r = sub i64 %0, 1
+  ret i64 %r
+}
+
+define i64 @dec$any(i64 %cl, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %extra) {
+  %r = call i64 @dec(i64 %a0)
   ret i64 %r
 }
 
@@ -17,7 +27,7 @@ entry:
   br i1 %c, label %done, label %rec
 
 rec:
-  %p = call i64 (i64, i64, ...) @rukaml_applyN(i64 %k, i64 1, i64 %n)
+  %p = call i64 @rukaml_applyN(i64 %k, i64 1, i64 %n, i64 0, i64 0, i64 0, i64 0, i64 0)
   %a = add i64 %acc, %p
   %m = sub i64 %n, 1
   %r = call i64 @drive(i64 %k, i64 %m, i64 %a)
@@ -28,8 +38,8 @@ done:
 }
 
 define i64 @main() {
-  %ci = call i64 @rukaml_alloc_closure(i64 ptrtoint (ptr @inc to i64), i64 1)
-  %cd = call i64 @rukaml_alloc_closure(i64 ptrtoint (ptr @dec to i64), i64 1)
+  %ci = call i64 @rukaml_alloc_closure(i64 ptrtoint (ptr @inc$any to i64), i64 1)
+  %cd = call i64 @rukaml_alloc_closure(i64 ptrtoint (ptr @dec$any to i64), i64 1)
   %a = call i64 @drive(i64 %ci, i64 30000, i64 0)
   %b = call i64 @drive(i64 %cd, i64 30000, i64 %a)
   ret i64 %b

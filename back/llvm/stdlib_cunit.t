@@ -9,6 +9,6 @@
   
   Run Summary:    Type  Total    Ran Passed Failed Inactive
                 suites      1      1    n/a      0        0
-                 tests      6      6      6      0        0
-               asserts     32     32     32      0      n/a
+                 tests      7      7      7      0        0
+               asserts     34     34     34      0      n/a
   

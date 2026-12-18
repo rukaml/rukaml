@@ -27,6 +27,7 @@ type state =
   ; inits : string list ref
   ; pending_inits : string list ref
   ; init_counter : int ref
+  ; any_pending : (string * string * int) list ref
   }
 
 (* Must match back/llvm/rukaml.h; LLVM 19 bindings have no opaque-pointer
@@ -41,7 +42,7 @@ let runtime_decls context =
         (Llvm.void_type context)
         (Array.make 8 i64 |> Array.append [| i64 |]) )
   ; "rukaml_print_int_1", fn [| i64 |]
-  ; "rukaml_applyN", Llvm.var_arg_function_type i64 [| i64; i64 |]
+  ; "rukaml_applyN", fn [| i64; i64; i64; i64; i64; i64; i64; i64 |]
   ; "rukaml_alloc_closure", fn [| i64; i64 |]
   ; "rukaml_alloc_pair", fn [| i64; i64 |]
   ; "rukaml_alloc_array", fn [| i64; i64 |]
@@ -95,6 +96,20 @@ let is_declared st name = Hashtbl.mem st.types name
 
 let declare_or_existing st name typ =
   if Hashtbl.mem st.types name then func_exn st name else declare st name typ
+;;
+
+(* Uniform entry [f$any(cl, a0..a4, extra)] for a direct function [f]. *)
+let any_entry st f arity =
+  let name = Llvm.value_name f in
+  let any = name ^ "$any" in
+  match Hashtbl.find_opt st.types any with
+  | Some _ -> func_exn st any
+  | None ->
+    let i64_typ = Llvm.i64_type st.context in
+    let any_typ = Llvm.function_type i64_typ (Array.make 7 i64_typ) in
+    let fn = declare st any any_typ in
+    st.any_pending := (any, name, arity) :: !(st.any_pending);
+    fn
 ;;
 
 let slot_opt st name = Hashtbl.find_opt st.slots name
@@ -326,8 +341,9 @@ let generate_body st ~locals body =
       Format.eprintf "ANF: %a\n%!" ANF.pp_a a;
       failwiths "llvm: unsupported atomic expression"
   and alloc_closure f arity =
+    let entry = any_entry st f arity in
     let alloc, typ = top_exn st "rukaml_alloc_closure" in
-    LL.build_call typ alloc [ LL.build_pointercast f i64_typ; i64 arity ]
+    LL.build_call typ alloc [ LL.build_pointercast entry i64_typ; i64 arity ]
   and alloc_array items =
     let values = List.map (helper_a ~tail:false) items in
     let n = List.length values in
@@ -494,7 +510,41 @@ let generate_body st ~locals body =
     Array.length (LL.params (func_exn st (global_symbol st f))) = List.length args
   and apply_n ~tail callee args =
     let apply, typ = top_exn st "rukaml_applyN" in
-    call_maybe_tail ~tail typ apply (callee :: i64 (List.length args) :: args)
+    let n = List.length args in
+    let arg_at i = if i < n then List.nth args i else i64 0 in
+    let extra =
+      if n <= 5
+      then i64 0
+      else (
+        let rest = Array.of_list (List.filteri (fun i _ -> i >= 5) args) in
+        let array_typ = Llvm.array_type i64_typ (Array.length rest) in
+        let alloca = LL.build_alloca array_typ in
+        Array.iteri
+          (fun i value ->
+             let elem =
+               LL.build_gep
+                 array_typ
+                 alloca
+                 [ LL.const_int i64_typ 0; LL.const_int i64_typ i ]
+             in
+             let (_ : Llvm.llvalue) = LL.build_store value elem in
+             ())
+          rest;
+        LL.build_pointercast alloca i64_typ)
+    in
+    call_maybe_tail
+      ~tail
+      typ
+      apply
+      [ callee
+      ; i64 n
+      ; arg_at 0
+      ; arg_at 1
+      ; arg_at 2
+      ; arg_at 3
+      ; arg_at 4
+      ; extra
+      ]
   and materialize_partial root pending =
     let fn = func_exn st (global_symbol st root) in
     let closure = alloc_closure fn (top_arity root) in
@@ -678,6 +728,37 @@ let emit_init_globals st =
         (Llvm.string_of_llvalue fn)
 ;;
 
+let emit_any_wrappers st =
+  let module LL = (val st.ll) in
+  let i64_typ = Llvm.i64_type st.context in
+  let ptr_typ = Llvm.pointer_type st.context in
+  List.iter
+    (fun (name, direct_name, arity) ->
+       let fn = func_exn st name in
+       let bb = Llvm.append_block st.context "entry" fn in
+       Llvm.position_at_end bb LL.builder;
+       let params = LL.params fn in
+       let extra = params.(6) in
+       let arg i =
+         if i < 5
+         then params.(1 + i)
+         else (
+           let base = LL.build_inttoptr extra ptr_typ in
+           let elem =
+             LL.build_gep i64_typ base [ LL.const_int i64_typ (i - 5) ]
+           in
+           LL.build_load i64_typ elem)
+       in
+       let arguments = List.init arity arg in
+       let direct = func_exn st direct_name in
+       let direct_typ = typ_exn st direct_name in
+       let call = LL.build_call direct_typ direct arguments in
+       Llvm.set_tail_call true call;
+       let (_ : Llvm.llvalue) = Llvm.build_ret call LL.builder in
+       ())
+    (List.rev !(st.any_pending))
+;;
+
 let emit_toplevel st = function
   | _, Apat_var name, body ->
     let symbol = global_symbol st name in
@@ -711,6 +792,7 @@ let build_module (anf : ANF.vb list) : state =
     ; inits = ref []
     ; pending_inits = ref []
     ; init_counter = ref 0
+    ; any_pending = ref []
     }
   in
   List.iter
@@ -719,6 +801,7 @@ let build_module (anf : ANF.vb list) : state =
   declare_toplevels st anf;
   List.iter (emit_toplevel st) anf;
   emit_init_globals st;
+  emit_any_wrappers st;
   st
 ;;
 
