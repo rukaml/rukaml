@@ -40,6 +40,156 @@ let set_verbose b =
 let fprintf = Format.fprintf
 let printfn ppf fmt = Format.kfprintf (fun ppf -> fprintf ppf "\n") ppf fmt
 
+(** Frame tracking for OCaml GC frame descriptors.
+
+    The OCaml 4.14 native GC discovers stack roots by walking the stack with
+    the help of per-call-site frame descriptors (there is no pluggable stack
+    scanner). Each descriptor is keyed by the return address (the label
+    immediately after a [call]) and records the frame size plus the live roots.
+
+    We emit a COARSE descriptor per call site: every stack slot (even,
+    sp-relative byte offsets) plus all 13 gc_regs (odd). This is sound because
+    both scan paths filter candidates through the page table ([caml_darken]:
+    [Is_block && Is_in_heap]; [caml_oldify_one]: [Is_block && Is_young]), so
+    extra candidates that do not hold live heap blocks are ignored.
+
+    [delta] tracks the net stack adjustment (bytes) from the function entry to
+    the current emission point. The frame size at a call site is
+    [(delta + 8)] (the +8 is the return address the [call] will push),
+    rounded up to a multiple of 16. *)
+module Frame = struct
+  type descr = {
+    retaddr_label : string; (** label placed immediately after the call *)
+    frame_size : int;       (** 16-aligned, includes the return address *)
+    live_ofs : int list;    (** sorted, unique offsets/regs *)
+  }
+
+  let delta = ref 0
+  let descs = ref ([] : descr list)
+
+  (** The base frame size (bytes) for the current function: the net stack
+      adjustment right after the prologue ([push rbp] + [sub rsp] for locals).
+      Tail calls deallocate the whole frame and jump away; the code that
+      follows is reached via other branches where the frame is intact again, so
+      the delta must be reset to this value after each tail call. *)
+  let base_frame = ref 0
+
+  let reset_all () =
+    delta := 0;
+    base_frame := 0;
+    descs := []
+
+  let reset_delta () = delta := 0
+
+  (** Capture the current delta as the base frame size. Call this right after
+      the prologue (once the locals have been allocated). *)
+  let set_base_frame () = base_frame := !delta
+
+  (** Reset the delta to the base frame size. Call this after a tail call,
+      because the code that follows is reached with the frame intact. *)
+  let reset_to_base () = delta := !base_frame
+
+  (** Save/restore the delta and base frame. Nested function emission (e.g.
+      lambdas emitted in the middle of an outer function's body) resets both;
+      the outer function's values must be restored afterwards. *)
+  let save () = (!delta, !base_frame)
+  let restore (d, b) =
+    delta := d;
+    base_frame := b
+
+  let inc n = delta := !delta + n
+  let dec n = delta := !delta - n
+  let get () = !delta
+
+  (** Emit a stack-adjusting instruction and update [delta]. These wrappers are
+      the ONLY way the codegen should adjust the stack, so that [delta] stays
+      in sync with the emitted code. [bytes] > 0 grows the frame (sub rsp),
+      [bytes] < 0 shrinks it (add rsp). *)
+  let dbg msg =
+    if Sys.getenv_opt "RUKAML_FRAME_DEBUG" <> None then
+      Format.eprintf "Frame: %s (delta=%d)\n%!" msg (get ())
+
+  let emit_push ppf reg =
+    printfn ppf "  push %s" reg;
+    inc 8;
+    dbg ("push " ^ reg)
+
+  let emit_pop ppf reg =
+    printfn ppf "  pop %s" reg;
+    dec 8;
+    dbg ("pop " ^ reg)
+
+  let emit_sub_rsp ppf bytes ?(comment = "") () =
+    printfn ppf "  sub rsp, %d%s" bytes (if comment = "" then "" else " ; " ^ comment);
+    inc bytes;
+    dbg ("sub rsp, " ^ string_of_int bytes ^ (if comment = "" then "" else " ; " ^ comment))
+
+  let emit_add_rsp ppf bytes ?(comment = "") () =
+    printfn ppf "  add rsp, %d%s" bytes (if comment = "" then "" else " ; " ^ comment);
+    dec bytes;
+    dbg ("add rsp, " ^ string_of_int bytes ^ (if comment = "" then "" else " ; " ^ comment))
+
+  (** The 13 gc_regs in the order [caml_call_gc] pushes them, encoded as
+      [(index lsl 1) + 1]. Order: rax rbx rdi rsi rdx rcx r8 r9 r12 r13 r10
+      r11 rbp. *)
+  let gc_reg_ofs = List.init 13 (fun i -> (i lsl 1) + 1)
+
+  let record ~retaddr_label () =
+    let d = get () in
+    if d < 0 then
+      Format.eprintf "Frame.record: WARNING negative delta=%d at %s\n%!" d retaddr_label;
+    let fs = max 16 ((d + 8 + 15) land -16) in
+    let nslots = max 0 (fs / 8 - 1) in
+    let stack_ofs = List.init nslots (fun i -> i * 8) in
+    descs :=
+      { retaddr_label;
+        frame_size = fs;
+        live_ofs = List.sort_uniq compare (stack_ofs @ gc_reg_ofs) }
+      :: !descs
+
+  let label_counter = ref 0
+
+  (** Emit a return-address label and record a frame descriptor for it. Call
+      this IMMEDIATELY after emitting a [call] instruction: the label becomes
+      the return address the GC will use to look up this descriptor. *)
+  let mark_retaddr ppf () =
+    incr label_counter;
+    let lbl = Printf.sprintf "gc_ret_%d" !label_counter in
+    if Sys.getenv_opt "RUKAML_FRAME_DEBUG" <> None then
+      Format.eprintf "Frame: %s delta=%d\n%!" lbl (get ());
+    printfn ppf "  %s:" lbl;
+    record ~retaddr_label:lbl ()
+
+  (** Emit a [call] instruction and record a frame descriptor for its return
+      address. Replaces the bare [printfn ppf "  call ..."] at rukaml call
+      sites so the GC can find a descriptor for every return address. *)
+  let emit_call ppf target =
+    printfn ppf "  call %s" target;
+    mark_retaddr ppf ()
+
+  let emit_frametable ppf =
+    let ds = List.rev !descs in
+    if ds = []
+    then ()
+    else (
+      printfn ppf "section .data";
+      printfn ppf "GLOBAL caml_frametable";
+      printfn ppf "caml_frametable:";
+      printfn ppf "  dq frametable";
+      printfn ppf "  dq 0";
+      printfn ppf "frametable:";
+      printfn ppf "  dq %d" (List.length ds);
+      List.iter
+        (fun d ->
+          printfn ppf "  dq %s" d.retaddr_label;
+          printfn ppf "  dw %d" d.frame_size;
+          printfn ppf "  dw %d" (List.length d.live_ofs);
+          List.iter (fun ofs -> printfn ppf "  dw %d" ofs) d.live_ofs;
+          printfn ppf "  align 8")
+        ds)
+end
+
+
 let pp_space_list eta =
   Format.pp_print_list ~pp_sep:(fun ppf () -> Format.fprintf ppf " ") eta
 ;;
@@ -60,7 +210,7 @@ let print_prologue ppf name =
 ;;
 
 let print_epilogue ppf name =
-  printfn ppf "  pop rbp";
+  Frame.emit_pop ppf "rbp";
   printfn ppf "  ret  ;;;; %s" name;
   fprintf ppf "%!"
 ;;
@@ -98,6 +248,7 @@ let make_offset reg offset = ROffset (reg, offset * wordsize ())
 let make_rbp_offset = make_offset rbp
 let make_rsp_offset = make_offset rsp
 let round_up_to_2 num = num + (num mod 2)
+
 
 type dest =
   (* rukaml_discard is reserved word in .bss where result of vb with '_' pattern is discarded *)
@@ -439,19 +590,15 @@ let deallocate_frame_for_tailcall ppf busy_by_locals =
   let stack_for_my_args =
     min amount_args_to_save (round_up_to_2 (Hashtbl.length Addr_of_local.args))
   in
-  printfn
-    ppf
-    "  add rsp, 8*%d ; %s"
-    busy_by_locals
-    "Deallocate function frame for tail call";
+  Frame.emit_add_rsp ppf (8 * busy_by_locals) ~comment:"Deallocate function frame for tail call" ();
   maybe_load_callee_saved_args ();
-  printfn ppf "  add rsp, 8*%d ; Remove saved on stack args" stack_for_my_args
+  Frame.emit_add_rsp ppf (8 * stack_for_my_args) ~comment:"Remove saved on stack args" ()
 ;;
 
 let emit_alloc_closure ppf ~fname ~argc =
   printfn ppf "  mov rdi, %a" Toplevel.pp_label_exn fname;
   printfn ppf "  mov rsi, %d" argc;
-  printfn ppf "  call rukaml_alloc_closure"
+  Frame.emit_call ppf "rukaml_alloc_closure";
 ;;
 
 let allocate_locals ppf input_anf : (now:unit -> unit) * int =
@@ -479,17 +626,17 @@ let allocate_locals ppf input_anf : (now:unit -> unit) * int =
   (* If assertion fails it's like a number of locals with the same names *)
   let args_repr = Ident.concat_str !names in
   if count > 0
-  then printfn ppf "  sub rsp, 8*%d ; allocate for local variables %s" count args_repr;
+  then Frame.emit_sub_rsp ppf (8 * count) ~comment:("allocate for local variables " ^ args_repr) ();
   let deallocate_padding =
     if count mod 2 = 1
     then (
       is_has_padding := true;
       let pad_name = Ident.of_string @@ Printf.sprintf "__pad%d" (gensym ()) in
-      printfn ppf "  sub rsp, 8 ; allocate padding for locals";
+      Frame.emit_sub_rsp ppf 8 ~comment:"allocate padding for locals" ();
       Addr_of_local.extend pad_name;
       fun () ->
         Addr_of_local.remove_local pad_name;
-        printfn ppf "  add rsp, 8 ; deallocate padding for locals")
+        Frame.emit_add_rsp ppf 8 ~comment:"deallocate padding for locals" ())
     else fun () -> ()
   in
   let deallocate =
@@ -498,7 +645,7 @@ let allocate_locals ppf input_anf : (now:unit -> unit) * int =
       fun ~now ->
         let () = now in
         deallocate_padding ();
-        printfn ppf "  add rsp, 8*%d ; deallocate local variables %s" count args_repr;
+        Frame.emit_add_rsp ppf (8 * count) ~comment:("deallocate local variables " ^ args_repr) ();
         !names |> List.iter Addr_of_local.remove_local)
     else
       fun ~now ->
@@ -519,6 +666,9 @@ let rec generate_body ppf body =
   let open Frontend.Parsetree in
   let open Compile_lib in
   let dealloc_locals, locals_stack = allocate_locals ppf body in
+  (* The prologue (push rbp) plus the locals allocation above establish the
+     base frame size; capture it so tail calls can restore the delta. *)
+  Frame.set_base_frame ();
   let compute_args_for_call ?f ?(put_from = 0) args =
     (* log "XXX %s: [ %a ]" __FUNCTION__
        (Format.pp_print_list
@@ -538,7 +688,7 @@ let rec generate_body ppf body =
       else (
         let extra = args - amount_args_in_regs in
         printfn ppf "  mov rdi, %d; Allocate space for extra args" extra;
-        printfn ppf "  call rukaml_alloc_extra_args";
+        Frame.emit_call ppf "rukaml_alloc_extra_args";
         printfn ppf "  mov r9, rax")
     in
     let pp_access ?(doc = "") v i =
@@ -557,7 +707,7 @@ let rec generate_body ppf body =
         (* +1 to store String.length s in the last word *)
         printfn ppf "  mov rdi, %d ; size of block for string" (payload_words_n + 1);
         printfn ppf "  mov rsi, 252 ; string tag";
-        printfn ppf "  call rukaml_alloc_block";
+        Frame.emit_call ppf "rukaml_alloc_block";
         List.iteri
           (fun i ch -> printfn ppf "  mov qword [rax+%d], %d" i (Char.code ch))
           (Base.String.to_list s);
@@ -566,7 +716,7 @@ let rec generate_body ppf body =
       | AVar vname when is_toplevel vname ->
         (match Toplevel.find_exn vname with
          | { kind = Function { argc = 0 }; ident } ->
-           printfn ppf "  call %a" Ident.pp ident;
+           Frame.emit_call ppf (Format.asprintf "%a" Ident.pp ident);
            save_in_temp rax i
          | { kind = Function { argc }; ident = fname } ->
            assert (argc > 0);
@@ -580,16 +730,16 @@ let rec generate_body ppf body =
          | { kind = Immediate Eval; _ } -> assert false
          | { kind = Immediate Match; _ } -> assert false)
       | APrimitive ("stdin", 0) ->
-        printfn ppf "  call rukaml_stdin";
+        Frame.emit_call ppf "rukaml_stdin";
         save_in_temp rax i
       | APrimitive ("stdout", 0) ->
-        printfn ppf "  call rukaml_stdout";
+        Frame.emit_call ppf "rukaml_stdout";
         save_in_temp rax i
       | APrimitive ("stderr", 0) ->
-        printfn ppf "  call rukaml_stderr";
+        Frame.emit_call ppf "rukaml_stderr";
         save_in_temp rax i
       | APrimitive ("sys_argv", 0) ->
-        printfn ppf "  call rukaml_argv";
+        Frame.emit_call ppf "rukaml_argv";
         save_in_temp rax i
       | AVar vname ->
         printfn
@@ -617,11 +767,11 @@ let rec generate_body ppf body =
       else printfn ppf "  mov %a, %a" pp_reg to_place pp_reg temp_place
     in
     let fun_name = (Option.get f).Ident.hum_name in
-    printfn ppf "  sub rsp, 8*%d ; Computing args to call %s" count fun_name;
+    Frame.emit_sub_rsp ppf (8 * count) ~comment:("Computing args to call " ^ fun_name) ();
     maybe_alloc_extra_args_space (put_from + count);
     ListLabels.iteri args ~f:on_arg;
     List.iter move_arg !args_temp_storage;
-    printfn ppf "  add rsp, 8*%d ; End of computing fun args" count
+    Frame.emit_add_rsp ppf (8 * count) ~comment:"End of computing fun args" ()
   in
   let rec helper dest = function
     | Compile_lib.ANF.EComplex c -> helper_c dest c
@@ -641,21 +791,21 @@ let rec generate_body ppf body =
       let scrut = Ident.of_string (gen_name ~prefix:"scrut" ()) in
       Addr_of_local.extend pad;
       Addr_of_local.extend scrut;
-      printfn ppf "  sub rsp, 16";
+      Frame.emit_sub_rsp ppf 16 ();
       helper_c (DStack_var scrut) rhs;
       helper_a (DReg "rdi") (ANF.AConst lhs);
       printfn ppf "  mov qword rsi, %a" Addr_of_local.pp_local_exn scrut;
       Addr_of_local.remove_local scrut;
       Addr_of_local.remove_local pad;
-      printfn ppf "  add rsp, 16";
-      printfn ppf "  call rukaml_equal_struct";
+      Frame.emit_add_rsp ppf 16 ();
+      Frame.emit_call ppf "rukaml_equal_struct";
       printfn ppf "  cmp rax, 2";
       let fail_lab = Printf.sprintf "lab_fail_%d" (gensym ()) in
       let cont_lab = Printf.sprintf "lab_cont_%d" (gensym ()) in
       printfn ppf "  jne %s" fail_lab;
       printfn ppf "  jmp %s" cont_lab;
       printfn ppf "%s:" fail_lab;
-      printfn ppf "  call rukaml_match_failure";
+      Frame.emit_call ppf "rukaml_match_failure";
       printfn ppf "%s:" cont_lab;
       helper dest wher
   and helper_c (dest : dest) = function
@@ -710,28 +860,28 @@ let rec generate_body ppf body =
       printfn ppf "  syscall"
     | CApp (APrimitive ("print", 1), AVar arg, []) ->
       printfn ppf "  mov rdi, %a" Addr_of_var.pp_var_exn arg;
-      printfn ppf "  call rukaml_print_int";
+      Frame.emit_call ppf "rukaml_print_int";
       printfn ppf "  mov %a, rax" pp_dest dest
     | CApp (APrimitive ("block_tag", 1), obj, []) ->
       helper_a (DReg "rdi") obj;
-      printfn ppf "  call rukaml_block_tag";
+      Frame.emit_call ppf "rukaml_block_tag";
       printfn ppf "  mov %a, rax" pp_dest dest
     | CApp (APrimitive ("block_size", 1), obj, []) ->
       helper_a (DReg "rdi") obj;
-      printfn ppf "  call rukaml_block_size";
+      Frame.emit_call ppf "rukaml_block_size";
       printfn ppf "  mov %a, rax" pp_dest dest
     | CApp (APrimitive ("field", 2), AConst (PConst_int n), [ obj ])
     | CApp (APrimitive ("block_nth", 2), obj, [ AConst (PConst_int n) ]) ->
       helper_a (DReg "rdi") obj;
       printfn ppf "  mov rsi, %d" ((n lsl 1) lor 1);
-      printfn ppf "  call rukaml_block_nth";
+      Frame.emit_call ppf "rukaml_block_nth";
       printfn ppf "  mov %a, rax" pp_dest dest
     | CApp (APrimitive ("field", 2), AVar v, [ obj ])
     | CApp (APrimitive ("block_nth", 2), obj, [ AVar v ])
       when Addr_of_var.is_defined v ->
       helper_a (DReg "di") obj;
       printfn ppf "  mov rsi, %a" Addr_of_var.pp_var_exn v;
-      printfn ppf "  call rukaml_block_nth";
+      Frame.emit_call ppf "rukaml_block_nth";
       printfn ppf "  mov %a, rax" pp_dest dest
     (* >>> TODO: get rid of it *)
     | CApp (APrimitive (("fprintf" as fname), (2 as argc)), arg1, []) ->
@@ -777,10 +927,10 @@ let rec generate_body ppf body =
       helper_a (DReg "rdi") arg1;
       helper_a (DReg "rsi") arg2;
       helper_a (DReg "rdx") arg3;
-      printfn ppf "  call rukaml_substring_sysv";
+      Frame.emit_call ppf "rukaml_substring_sysv";
       printfn ppf "  mov %a, rax" pp_dest dest
     | CApp (APrimitive ("array_set", 3), arg1, [ arg2; arg3 ]) ->
-      printfn ppf "  add rsp, -8*4";
+      Frame.emit_sub_rsp ppf 32 ();
       let pad1 = Ident.of_string @@ gen_name ~prefix:"pad" () in
       let name1 = Ident.of_string @@ gen_name ~prefix:"arg1" () in
       let name2 = Ident.of_string @@ gen_name ~prefix:"arg2" () in
@@ -793,12 +943,12 @@ let rec generate_body ppf body =
       helper_a (DReg "rdi") arg1;
       helper_a (DReg "rsi") arg2;
       helper_a (DReg "rdx") arg3;
-      printfn ppf "  call rukaml_array_set";
+      Frame.emit_call ppf "rukaml_array_set";
       Addr_of_local.remove_local name3;
       Addr_of_local.remove_local name2;
       Addr_of_local.remove_local name1;
       Addr_of_local.remove_local pad1;
-      printfn ppf "  add rsp, 8*4";
+      Frame.emit_add_rsp ppf 32 ();
       printfn ppf "  mov %a, rax" pp_dest dest
     | CApp (APrimitive (("array_get" as fname), 2), arg1, [ arg2 ]) ->
       emit_rukaml_apply2 dest ~fname ~arg1 ~arg2
@@ -835,17 +985,17 @@ let rec generate_body ppf body =
       when Addr_of_var.(is_defined v1 && is_defined v2) ->
       printfn ppf "  mov qword rdi, %a" Addr_of_var.pp_var_exn v1;
       printfn ppf "  mov qword rsi, %a" Addr_of_var.pp_var_exn v2;
-      printfn ppf "  call rukaml_equal_struct";
+      Frame.emit_call ppf "rukaml_equal_struct";
       printfn ppf "  mov qword %a, rax" pp_dest dest
     | CApp (APrimitive ("=", 2), AVar var, [ obj ]) when Addr_of_var.is_defined var ->
       helper_a (DReg "rdi") obj;
       printfn ppf "  mov qword rsi, %a" Addr_of_var.pp_var_exn var;
-      printfn ppf "  call rukaml_equal_struct";
+      Frame.emit_call ppf "rukaml_equal_struct";
       printfn ppf "  mov qword %a, rax" pp_dest dest
     | CApp (APrimitive ("=", 2), obj, [ AVar var ]) when Addr_of_var.is_defined var ->
       helper_a (DReg "rdi") obj;
       printfn ppf "  mov qword rsi, %a" Addr_of_var.pp_var_exn var;
-      printfn ppf "  call rukaml_equal_struct";
+      Frame.emit_call ppf "rukaml_equal_struct";
       printfn ppf "  mov qword %a, rax" pp_dest dest
     | CApp (APrimitive ("=", 2), a1, [ a2 ]) ->
       helper_a (DReg "rdi") a1;
@@ -853,14 +1003,14 @@ let rec generate_body ppf body =
       let name2 = Ident.of_string @@ gen_name ~prefix:"arg1" () in
       Addr_of_local.extend name1;
       Addr_of_local.extend name2;
-      printfn ppf "  add rsp, -8*2";
+      Frame.emit_sub_rsp ppf 16 ();
       printfn ppf "  mov qword [rsp], rdi";
       helper_a (DReg "rsi") a2;
       printfn ppf "  mov qword rdi, [rsp]";
-      printfn ppf "  add rsp, 8*2";
+      Frame.emit_add_rsp ppf 16 ();
       Addr_of_local.remove_local name2;
       Addr_of_local.remove_local name1;
-      printfn ppf "  call rukaml_equal_struct";
+      Frame.emit_call ppf "rukaml_equal_struct";
       printfn ppf "  mov qword %a, rax" pp_dest dest
     | CApp (APrimitive ("+", 2), AVar vname, [ AConst (PConst_int n) ])
     | CApp (APrimitive ("+", 2), AConst (PConst_int n), [ AVar vname ]) ->
@@ -997,7 +1147,7 @@ let rec generate_body ppf body =
       printfn ppf "  mov rax, 0  ; no float arguments";
       printfn ppf "  mov rdi, [rel %a]" Toplevel.pp_label_exn f;
       printfn ppf "  mov rsi, 1 ; argc";
-      printfn ppf "  call rukaml_applyN";
+      Frame.emit_call ppf "rukaml_applyN";
       printfn ppf "  mov %a, rax" pp_dest dest
     (* TODO: | CApp (AVar f, (AUnit as arg), []) *)
     | CApp (AVar f, (AConst _ as arg), [])
@@ -1010,37 +1160,40 @@ let rec generate_body ppf body =
       if Opts.is_permitted TailCall && is_tailcall dest
       then (
         deallocate_frame_for_tailcall ppf locals_stack;
-        printfn ppf "  pop rbp";
-        printfn ppf "  jmp rukaml_apply1")
+        Frame.emit_pop ppf "rbp";
+        printfn ppf "  jmp rukaml_apply1";
+        (* The tail call jumps away; the code that follows is reached via other
+           branches with the frame intact, so restore the base frame delta. *)
+        Frame.reset_to_base ())
       else (
-        printfn ppf "  call rukaml_apply1";
+        Frame.emit_call ppf "rukaml_apply1";
         printfn ppf "  mov %a, rax" pp_dest dest)
     | CApp (APrimitive ("print", 1), AConst (PConst_int n), []) ->
       printfn ppf "  mov rdi, %d" ((n lsl 1) lor 1);
-      printfn ppf "  call rukaml_print_int";
+      Frame.emit_call ppf "rukaml_print_int";
       printfn ppf "  mov qword %a, 0" pp_dest dest
     | CApp (APrimitive ("rukaml_input_all", 1), arg1, []) ->
       helper_a (DReg "rdi") arg1;
-      printfn ppf "  call rukaml_print_int";
+      Frame.emit_call ppf "rukaml_print_int";
       printfn ppf "  mov qword %a, rax" pp_dest dest
     | CApp (APrimitive ("trace_rukaml_val", 1), arg1, []) ->
       helper_a (DReg "rdi") arg1;
-      printfn ppf "  call rukaml_trace_val";
+      Frame.emit_call ppf "rukaml_trace_val";
       printfn ppf "  mov qword %a, rax" pp_dest dest
     | CApp (APrimitive ("gc_compact", 1), _, []) ->
       printfn ppf "  mov rdi, rsp";
       printfn ppf "  mov rsi, 0";
-      printfn ppf "  call rukaml_gc_compact"
+      Frame.emit_call ppf "rukaml_gc_compact";
     | CApp (APrimitive ("gc_stats", 1), _, []) ->
       printfn ppf "  mov rdi, 0";
       printfn ppf "  mov rsi, 0";
-      printfn ppf "  call rukaml_gc_print_stats"
+      Frame.emit_call ppf "rukaml_gc_print_stats";
     | CApp (APrimitive ("closure_count", 1), _, []) ->
       printfn ppf "  mov rdi, 0";
       printfn ppf "  mov rsi, 0";
-      printfn ppf "  call rukaml_print_alloc_closure_count"
+      Frame.emit_call ppf "rukaml_print_alloc_closure_count";
     | CApp (APrimitive ("match_failure", _), _, []) ->
-      printfn ppf "  call rukaml_match_failure"
+      Frame.emit_call ppf "rukaml_match_failure";
     | CApp (AVar f, arg1, args) as _cexpr when Toplevel.is_toplevel_function f ->
       (* Callig a rukaml function uses custom calling convention.
            CDECL convention: all arguments on stack, LTR *)
@@ -1062,11 +1215,15 @@ let rec generate_body ppf body =
         then (
           compute_args_for_call ~f (arg1 :: args);
           deallocate_frame_for_tailcall ppf locals_stack;
-          printfn ppf "  pop rbp";
-          printfn ppf "  jmp %a ; making tail call" Toplevel.pp_label_exn f)
+          Frame.emit_pop ppf "rbp";
+          printfn ppf "  jmp %a ; making tail call" Toplevel.pp_label_exn f;
+          (* The tail call jumps away; the code that follows is reached via
+             other branches with the frame intact, so restore the base frame
+             delta. *)
+          Frame.reset_to_base ())
         else (
           compute_args_for_call ~f (arg1 :: args);
-          printfn ppf "  call %a" Toplevel.pp_label_exn f;
+          Frame.emit_call ppf (Format.asprintf "%a" Toplevel.pp_label_exn f);
           printfn ppf "  mov %a, rax" pp_dest dest)
       else if formal_arity < expected_arity
       then (
@@ -1077,14 +1234,15 @@ let rec generate_body ppf body =
           "  call rukaml_alloc_closure; unfull application (%d < %d)"
           formal_arity
           expected_arity;
-        printfn ppf "  sub rsp, 16; for save closure";
+        Frame.mark_retaddr ppf ();
+        Frame.emit_sub_rsp ppf 16 ~comment:"for save closure" ();
         printfn ppf "  mov [rsp], rax";
         compute_args_for_call ~f ~put_from:2 (arg1 :: args);
         printfn ppf "  mov rdi, [rsp]; get closure back";
-        printfn ppf "  add rsp, 16";
+        Frame.emit_add_rsp ppf 16 ();
         printfn ppf "  mov rsi, %d" formal_arity;
         printfn ppf "  mov al, 0";
-        printfn ppf "  call rukaml_applyN";
+        Frame.emit_call ppf "rukaml_applyN";
         printfn ppf "  mov %a, rax" pp_dest dest
         (* printfn ppf "  sub rsp, 8*2 ; deallocate closure value and padding" *))
       else failwith "Arity mismatch: over application"
@@ -1118,16 +1276,16 @@ let rec generate_body ppf body =
       emit_alloc_closure ppf ~fname:(Ident.ident "rukaml_print_int_kaml" 0) ~argc:1;
       printfn ppf "  mov %a, rax" pp_dest dest
     | APrimitive ("stdin", 0) ->
-      printfn ppf "  call rukaml_stdin";
+      Frame.emit_call ppf "rukaml_stdin";
       printfn ppf "  mov %a, rax" pp_dest dest
     | APrimitive ("stdout", 0) ->
-      printfn ppf "  call rukaml_stdout";
+      Frame.emit_call ppf "rukaml_stdout";
       printfn ppf "  mov %a, rax" pp_dest dest
     | APrimitive ("stderr", 0) ->
-      printfn ppf "  call rukaml_stderr";
+      Frame.emit_call ppf "rukaml_stderr";
       printfn ppf "  mov %a, rax" pp_dest dest
     | APrimitive ("sys_argv", 0) ->
-      printfn ppf "  call rukaml_argv";
+      Frame.emit_call ppf "rukaml_argv";
       printfn ppf "  mov %a, rax" pp_dest dest
     | AVar vname when Addr_of_local.has_key vname ->
       printfn
@@ -1148,7 +1306,7 @@ let rec generate_body ppf body =
       (match Toplevel.find_exn vname with
        | { kind = Function { argc = 0 }; ident } ->
          (* TODO: it's weird *)
-         printfn ppf "  call %a" Ident.pp ident;
+         Frame.emit_call ppf (Format.asprintf "%a" Ident.pp ident);
          printfn ppf "  mov %a, rax" pp_dest dest
        | { kind = Function { argc }; ident = fname } ->
          assert (argc > 0);
@@ -1168,7 +1326,7 @@ let rec generate_body ppf body =
       (* +1 to store String.length s in the last word *)
       printfn ppf "  mov rdi, %d ; size of block for string" (payload_words_n + 1);
       printfn ppf "  mov rsi, 252 ; string tag";
-      printfn ppf "  call rukaml_alloc_block";
+      Frame.emit_call ppf "rukaml_alloc_block";
       List.iteri
         (fun i ch -> printfn ppf "  mov qword [rax+%d], %d" i (Char.code ch))
         (Base.String.to_list s);
@@ -1191,11 +1349,14 @@ let rec generate_body ppf body =
       printfn ppf "GLOBAL %a" Toplevel.pp_label_exn lam_name;
       printfn ppf "@[<h>%a:@]" Toplevel.pp_label_exn lam_name;
       ListLabels.iteri names ~f:(fun i name -> Addr_of_local.add_arg ~argc i name);
-      printfn ppf "  push rbp";
+      let outer_frame = Frame.save () in
+      Frame.reset_delta ();
+      Frame.emit_push ppf "rbp";
       printfn ppf "  mov  rbp, rsp";
       generate_body ppf body;
       Addr_of_local.remove_args names;
       print_epilogue ppf (Format.asprintf "%a" Toplevel.pp_label_exn lam_name);
+      Frame.restore outer_frame;
       emit_alloc_closure ppf ~fname:lam_name ~argc;
       printfn ppf "  mov %a, rax" pp_dest dest
     | APrimitive ("closure_count", (1 as argc)) ->
@@ -1210,12 +1371,12 @@ let rec generate_body ppf body =
   and emit_initialize_block dest ~tag ~fields ~name =
     printfn ppf "  mov rdi, %d ; %s size" (List.length fields) name;
     printfn ppf "  mov rsi, %d ; %s tag" tag name;
-    printfn ppf "  call rukaml_alloc_block";
+    Frame.emit_call ppf "rukaml_alloc_block";
     let name1 = Ident.of_string @@ gen_name ~prefix:"pad" () in
     let name2 = Ident.of_string @@ gen_name ~prefix:name () in
     Addr_of_local.extend name1;
     Addr_of_local.extend name2;
-    printfn ppf "  add rsp, -8*2 ; push %s" name;
+    Frame.emit_sub_rsp ppf 16 ~comment:("push " ^ name) ();
     printfn ppf "  mov qword [rsp], rax";
     List.iteri
       (fun i x ->
@@ -1224,7 +1385,7 @@ let rec generate_body ppf body =
          printfn ppf "  mov qword [rdi+8*%d], rsi ; set field of %s" i name)
       fields;
     printfn ppf "  mov rax, [rsp]";
-    printfn ppf "  add rsp, 8*2 ; pop %s" name;
+    Frame.emit_add_rsp ppf 16 ~comment:("pop " ^ name) ();
     Addr_of_local.remove_local name2;
     Addr_of_local.remove_local name1;
     printfn ppf "  mov %a, rax" pp_dest dest
@@ -1233,11 +1394,11 @@ let rec generate_body ppf body =
     match arg with
     | ANF.AVar v when Addr_of_var.is_defined v ->
       printfn ppf "  mov rdi, %a" Addr_of_var.pp_var_exn v;
-      printfn ppf "  call %a" Toplevel.pp_label_exn fident;
+      Frame.emit_call ppf (Format.asprintf "%a" Toplevel.pp_label_exn fident);
       printfn ppf "  mov %a, rax" pp_dest dest
     | _ ->
       helper_a (DReg "rdi") arg;
-      printfn ppf "  call %a" Toplevel.pp_label_exn fident;
+      Frame.emit_call ppf (Format.asprintf "%a" Toplevel.pp_label_exn fident);
       printfn ppf "  mov %a, rax" pp_dest dest
   and emit_rukaml_apply2 dest ~fname ~arg1 ~arg2 =
     let fident = Ident.ident fname 0 in
@@ -1253,12 +1414,12 @@ let rec generate_body ppf body =
        printfn ppf "  mov rsi, %a" Addr_of_var.pp_var_exn v2
      | _ ->
        helper_a (DReg "rdi") arg1;
-       printfn ppf "  add rsp, -8*2";
+       Frame.emit_sub_rsp ppf 16 ();
        printfn ppf "  mov qword [rsp], rdi";
        helper_a (DReg "rsi") arg2;
        printfn ppf "  mov qword rdi, [rsp]";
-       printfn ppf "  add rsp, 8*2");
-    printfn ppf "  call %a" Toplevel.pp_label_exn fident;
+       Frame.emit_add_rsp ppf 16 ());
+    Frame.emit_call ppf (Format.asprintf "%a" Toplevel.pp_label_exn fident);
     printfn ppf "  mov %a, rax" pp_dest dest
   and emit_rukaml_applyN dest ~fname ~argc ~arg1 =
     let fident = Ident.ident fname 0 in
@@ -1267,31 +1428,31 @@ let rec generate_body ppf body =
     | ANF.AVar v when Addr_of_var.is_defined v ->
       printfn ppf "  mov rdi, %a" Toplevel.pp_label_exn fident;
       printfn ppf "  mov rsi, %d" argc;
-      printfn ppf "  call rukaml_alloc_closure";
+      Frame.emit_call ppf "rukaml_alloc_closure";
       printfn ppf "  mov rdi, rax";
       printfn ppf "  mov rsi, 1";
       printfn ppf "  mov rdx, %a" Addr_of_var.pp_var_exn v;
       printfn ppf "  mov rax, 0";
-      printfn ppf "  call rukaml_applyN";
+      Frame.emit_call ppf "rukaml_applyN";
       printfn ppf "  mov %a, rax" pp_dest dest
     | _ ->
       printfn ppf "  mov rdi, %a" Toplevel.pp_label_exn fident;
       printfn ppf "  mov rsi, %d" argc;
-      printfn ppf "  call rukaml_alloc_closure";
+      Frame.emit_call ppf "rukaml_alloc_closure";
       let name1 = Ident.of_string @@ gen_name ~prefix:"pad" () in
       let name2 = Ident.of_string @@ gen_name ~prefix:"arg1" () in
       Addr_of_local.extend name1;
       Addr_of_local.extend name2;
-      printfn ppf "  add rsp, -8*2 ; closure";
+      Frame.emit_sub_rsp ppf 16 ~comment:"closure" ();
       printfn ppf "  mov [rsp], rax";
       helper_a (DReg "rdx") arg1;
       printfn ppf "  mov rdi, [rsp]";
-      printfn ppf "  add rsp, 8*2 ; closure";
+      Frame.emit_add_rsp ppf 16 ~comment:"closure" ();
       Addr_of_local.remove_local name2;
       Addr_of_local.remove_local name1;
       printfn ppf "  mov rsi, 1";
       printfn ppf "  mov rax, 0";
-      printfn ppf "  call rukaml_applyN";
+      Frame.emit_call ppf "rukaml_applyN";
       printfn ppf "  mov %a, rax" pp_dest dest
   in
   helper (DReg "rax") body;
@@ -1363,11 +1524,12 @@ let put_init_stdlib ppf =
 let put_init_global_immediates ppf =
   printfn ppf "section .text";
   printfn ppf "rukaml_init_global_immediates:";
-  printfn ppf "  push rbp";
+  Frame.reset_delta ();
+  Frame.emit_push ppf "rbp";
   printfn ppf "  mov rbp, rsp";
   Toplevel.iter_immediates (fun { ident; _ } ->
-    printfn ppf "  call init_%a" Toplevel.pp_label_exn ident);
-  printfn ppf "  pop rbp";
+    Frame.emit_call ppf (Format.asprintf "init_%a" Toplevel.pp_label_exn ident));
+  Frame.emit_pop ppf "rbp";
   printfn ppf "  ret ;;; rukaml_init_global_immediates"
 ;;
 
@@ -1384,13 +1546,14 @@ let emit_global_constant ppf ident expr =
   printfn ppf "  %a:    resq 1" Toplevel.pp_label_exn ident;
   printfn ppf "section .text";
   printfn ppf "init_%a:" Toplevel.pp_label_exn ident;
-  printfn ppf "  push rbp";
+  Frame.reset_delta ();
+  Frame.emit_push ppf "rbp";
   printfn ppf "  mov rbp, rsp";
   generate_body ppf expr;
   printfn ppf "  mov qword [rel %a], rax" Toplevel.pp_label_exn ident;
   printfn ppf "  lea rdi, [rel %a]" Toplevel.pp_label_exn ident;
-  printfn ppf "  call add_gc_static_root";
-  printfn ppf "  pop rbp";
+  Frame.emit_call ppf "add_gc_static_root";
+  Frame.emit_pop ppf "rbp";
   printfn ppf "  ret ;;; init_%a" Toplevel.pp_label_exn ident
 ;;
 
@@ -1398,11 +1561,12 @@ let emit_global_constant ppf ident expr =
 let emit_global_eval ppf ident expr =
   printfn ppf "section .text";
   printfn ppf "init_%a:" Toplevel.pp_label_exn ident;
-  printfn ppf "  push rbp";
+  Frame.reset_delta ();
+  Frame.emit_push ppf "rbp";
   printfn ppf "  mov rbp, rsp";
   generate_body ppf expr;
   printfn ppf "  mov qword %a, rax" pp_dest DDiscard;
-  printfn ppf "  pop rbp";
+  Frame.emit_pop ppf "rbp";
   printfn ppf "  ret ;;; init_%a" Toplevel.pp_label_exn ident
 ;;
 
@@ -1410,7 +1574,8 @@ let emit_global_eval ppf ident expr =
 let emit_global_match ppf ident const expr =
   printfn ppf "section .text";
   printfn ppf "init_%a:" Toplevel.pp_label_exn ident;
-  printfn ppf "  push rbp";
+  Frame.reset_delta ();
+  Frame.emit_push ppf "rbp";
   printfn ppf "  mov rbp, rsp";
   printfn ppf "  ; begin eval matching lhs";
   (* result in rax *)
@@ -1422,7 +1587,7 @@ let emit_global_match ppf ident const expr =
   let name2 = Ident.of_string @@ gen_name ~prefix:"lhs" () in
   Addr_of_local.extend name1;
   Addr_of_local.extend name2; *)
-  printfn ppf "  add rsp, -8*2 ; matching lhs";
+  Frame.emit_sub_rsp ppf 16 ~comment:"matching lhs" ();
   printfn ppf "  mov qword [rsp], rax";
   printfn ppf "  ; begin eval matching rhs";
   (* result in rax *)
@@ -1430,14 +1595,14 @@ let emit_global_match ppf ident const expr =
   printfn ppf "  ; end eval matching rhs";
   printfn ppf "  mov qword rdi, rax";
   printfn ppf "  mov qword rsi, [rsp]";
-  printfn ppf "  call rukaml_equal_struct ; matching result";
+  Frame.emit_call ppf "rukaml_equal_struct";
   printfn ppf "  cmp rax, 0";
   (* TODO? : make call here *)
   printfn ppf "  je rukaml_match_failure";
-  printfn ppf "  add rsp, 8*2 ; matching lhs";
+  Frame.emit_add_rsp ppf 16 ~comment:"matching lhs" ();
   (* Addr_of_local.remove_local name2;
   Addr_of_local.remove_local name1; *)
-  printfn ppf "  pop rbp";
+  Frame.emit_pop ppf "rbp";
   printfn ppf "  ret ;;; init_%a" Toplevel.pp_label_exn ident
 ;;
 
@@ -1496,7 +1661,8 @@ let emit_global_function ppf name body =
           | _ -> None)
         pats
     in
-    printfn ppf "  push rbp";
+    Frame.reset_delta ();
+    Frame.emit_push ppf "rbp";
     printfn ppf "  mov  rbp, rsp";
     ListLabels.iteri names ~f:(fun i name -> Addr_of_local.add_arg ~argc i name);
     (* There is case when "let () = .., let f () = .." *)
@@ -1505,7 +1671,7 @@ let emit_global_function ppf name body =
     *)
     let to_save = get_regs_to_save (List.length names) in
     let to_save_with_pad = round_up_to_2 (List.length to_save) in
-    if to_save_with_pad <> 0 then printfn ppf "  sub rsp, %d" (8 * to_save_with_pad);
+    if to_save_with_pad <> 0 then Frame.emit_sub_rsp ppf (8 * to_save_with_pad) ();
     ListLabels.iteri to_save ~f:(fun i reg ->
       if reg <> r9
       then printfn ppf "  mov %a, %a" pp_reg (Addr_of_local.use_arg_by_index i) pp_reg reg);
@@ -1516,15 +1682,17 @@ let emit_global_function ppf name body =
     if Toplevel.is_main name
     then (
       (* >>> TODO : move it to _start *)
-      printfn ppf "  push rdi          ; save argc";
-      printfn ppf "  push rsi          ; save argv";
+      Frame.emit_push ppf "rdi          ; save argc";
+      Frame.emit_push ppf "rsi          ; save argv";
       printfn ppf "  mov rdi, rbp      ; ebp  (for gc initialization)";
       printfn ppf "  mov rsi, [rsp+8]  ; argc (for Sys.argv initialization)";
       printfn ppf "  mov rdx, [rsp]    ; argv (for Sys.argv initialization)";
-      printfn ppf "  call rukaml_initialize";
-      printfn ppf "  call rukaml_init_global_immediates";
-      printfn ppf "  pop rsi           ; pass argv to main";
-      printfn ppf "  pop rdi           ; pass argc to main" (* <<< *));
+      Frame.emit_call ppf "rukaml_initialize";
+      Frame.mark_retaddr ppf ();
+      Frame.emit_call ppf "rukaml_init_global_immediates";
+      Frame.mark_retaddr ppf ();
+      Frame.emit_pop ppf "rsi           ; pass argv to main";
+      Frame.emit_pop ppf "rdi           ; pass argc to main" (* <<< *));
     generate_body ppf body;
     if Toplevel.is_main name
     then
@@ -1532,9 +1700,10 @@ let emit_global_function ppf name body =
          __libc_start_main, which expects an untagged C int. Untag it here. *)
       printfn ppf "  shr rax, 1 ; untag exit code";
     if List.mem r9 to_save then printfn ppf "  mov r13, [rbp-%d]" (8 * amount_args_to_save);
-    if to_save_with_pad <> 0 then printfn ppf "  add rsp, %d" (8 * to_save_with_pad);
+    if to_save_with_pad <> 0 then Frame.emit_add_rsp ppf (8 * to_save_with_pad) ();
     Addr_of_local.remove_args names;
-    print_epilogue ppf (Format.asprintf "%a" Toplevel.pp_label_exn name))
+    Frame.emit_pop ppf "rbp";
+    printfn ppf "  ret  ;;;; %s" (Format.asprintf "%a" Toplevel.pp_label_exn name))
   else assert false
 ;;
 
@@ -1616,6 +1785,7 @@ section .text
         let fresh = ANF.gensym_id ~prefix:"match" () in
         Toplevel.extend fresh ~kind:(Immediate Match);
         emit_global_match ppf fresh const cexpr);
+    Frame.emit_frametable ppf;
     Format.pp_print_flush ppf ());
   Result.Ok ()
 ;;

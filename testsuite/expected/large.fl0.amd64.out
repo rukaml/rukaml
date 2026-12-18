@@ -70,11 +70,13 @@ large_id74:
   je lab_then_9
   mov rdi, 1
   call rukaml_print_int
+  gc_ret_1:
   mov qword rax, 0
   jmp lab_endif_10
 lab_then_9:
   mov rdi, 3
   call rukaml_print_int
+  gc_ret_2:
   mov qword rax, 0
 lab_endif_10:
   add rsp, 16
@@ -98,12 +100,17 @@ main:
   mov rsi, [rsp+8]  ; argc (for Sys.argv initialization)
   mov rdx, [rsp]    ; argv (for Sys.argv initialization)
   call rukaml_initialize
+  gc_ret_3:
+  gc_ret_4:
   call rukaml_init_global_immediates
+  gc_ret_5:
+  gc_ret_6:
   pop rsi           ; pass argv to main
   pop rdi           ; pass argc to main
-  sub rsp, 8*4 ; allocate for local variables temp6, temp5, temp8, temp4
+  sub rsp, 32 ; allocate for local variables temp6, temp5, temp8, temp4
   mov rdi, 85
   call rukaml_print_int
+  gc_ret_7:
   mov qword [rbp-16], 0
   mov qword [rbp-8], 2
   mov qword rdx, [rbp-8]
@@ -122,14 +129,186 @@ lab_endif_12:
 lab_then_13:
   mov qword [rbp-32], 2
 lab_endif_14:
-  sub rsp, 8*1 ; Computing args to call large_id74
+  sub rsp, 8 ; Computing args to call large_id74
   mov qword r8, [rbp-32]  ; arg "temp6"
   mov [rsp], r8
   mov rdi, [rsp]
-  add rsp, 8*1 ; End of computing fun args
+  add rsp, 8 ; End of computing fun args
   call large_id74
+  gc_ret_8:
   mov rax, rax
-  add rsp, 8*4 ; deallocate local variables temp6, temp5, temp8, temp4
+  add rsp, 32 ; deallocate local variables temp6, temp5, temp8, temp4
   shr rax, 1 ; untag exit code
   pop rbp
   ret  ;;;; main
+section .data
+GLOBAL caml_frametable
+caml_frametable:
+  dq frametable
+  dq 0
+frametable:
+  dq 8
+  dq gc_ret_1
+  dw 32
+  dw 16
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 25
+  align 8
+  dq gc_ret_2
+  dw 32
+  dw 16
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 25
+  align 8
+  dq gc_ret_3
+  dw 32
+  dw 16
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 25
+  align 8
+  dq gc_ret_4
+  dw 32
+  dw 16
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 25
+  align 8
+  dq gc_ret_5
+  dw 32
+  dw 16
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 25
+  align 8
+  dq gc_ret_6
+  dw 32
+  dw 16
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 25
+  align 8
+  dq gc_ret_7
+  dw 48
+  dw 18
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 24
+  dw 25
+  dw 32
+  align 8
+  dq gc_ret_8
+  dw 48
+  dw 18
+  dw 0
+  dw 1
+  dw 3
+  dw 5
+  dw 7
+  dw 8
+  dw 9
+  dw 11
+  dw 13
+  dw 15
+  dw 16
+  dw 17
+  dw 19
+  dw 21
+  dw 23
+  dw 24
+  dw 25
+  dw 32
+  align 8
