@@ -54,8 +54,6 @@ extern uintnat caml_init_policy;
 /* The current domain state (set by caml_init_domain). */
 struct caml_domain_state;
 extern struct caml_domain_state *Caml_state;
-/* Defined in the vendored amd64.S; not declared in a public header. */
-extern value caml_start_program(struct caml_domain_state *);
 
 /* #define clean_errno() (errno == 0 ? "None" : strerror(errno))
 #define log_error(M, ...) fprintf(stderr, "[ERROR] (%s:%d: errno: %s) " M "\n",
@@ -270,15 +268,6 @@ void rukaml_initialize(uint64_t ebp, int argc, char **argv) {
   (void)ebp;
   (void)argc;
   (void)argv;
-}
-
-/* The C entry point. Initializes the OCaml runtime and hands control to the
-   compiled program (caml_program) via caml_start_program. The program's
-   (tagged) result becomes the process exit code. */
-int main(int argc, char **argv) {
-  rukaml_caml_init(argc, argv);
-  value res = caml_start_program(Caml_state);
-  return (int)Int_val(res);
 }
 
 /* Force a minor collection. The OCaml GC is normally triggered

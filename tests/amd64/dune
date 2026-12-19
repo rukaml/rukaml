@@ -20,6 +20,7 @@
   %{project_root}/driver/driver.exe
   (:src demo.s)
   (:stdlib %{project_root}/back/amd64/rukaml_stdlib.o)
+   (:main %{project_root}/back/amd64/rukaml_main.o)
    (:gc %{project_root}/back/amd64/ocaml_gc.a)
    (:stubs %{project_root}/back/amd64/caml_stubs.o))
  (mode
@@ -37,6 +38,7 @@
     -Wpedantic
     -g
     %{stdlib}
+     %{main}
      %{gc}
      %{stubs}
     demo.o

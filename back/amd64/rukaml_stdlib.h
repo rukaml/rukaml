@@ -10,6 +10,11 @@ typedef uint64_t *value;
 
 void rukaml_initialize (uint64_t ebp, int argc, char **argv);
 
+/* Initialize the OCaml 4.14 runtime (the GC). Must be called before any
+   rukaml_alloc_* / caml_alloc. Safe to call from plain C (no allocation
+   pointer / r15 required). */
+void rukaml_caml_init (int argc, char **argv);
+
 void rukaml_gc_compact (uint64_t rsp);
 void rukaml_gc_print_stats (void);
 void rukaml_print_alloc_closure_count (void);
