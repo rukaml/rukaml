@@ -19,7 +19,9 @@
  (deps
   %{project_root}/driver/driver.exe
   (:src demo.s)
-  (:stdlib %{project_root}/back/amd64/rukaml_stdlib.o))
+  (:stdlib %{project_root}/back/amd64/rukaml_stdlib.o)
+   (:gc %{project_root}/back/amd64/ocaml_gc.a)
+   (:stubs %{project_root}/back/amd64/caml_stubs.o))
  (mode
   (promote (until-clean)))
  (action
@@ -35,7 +37,10 @@
     -Wpedantic
     -g
     %{stdlib}
+     %{gc}
+     %{stubs}
     demo.o
+     -lm
     -o
     %{targets}))))
 

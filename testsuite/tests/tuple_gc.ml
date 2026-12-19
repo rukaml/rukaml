@@ -4,9 +4,9 @@ test
   (run
     (stdout
      "GC statistics"
-     "Total allocations: 26(words)"
-     "Currently allocated: 17(words)"
-     "Current bank: 0"
+     "Total allocations: 18(words)"
+     "Minor collections: 1"
+     "Major collections: 0"
      "rukaml_print_int 42"))
 *)
 
