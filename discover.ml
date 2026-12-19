@@ -115,10 +115,11 @@ let () =
     sexp_of_toolchain toolchain |> Sexp.to_string_hum ~indent:10 |> log "%s\n"
   in
   let gcc_amd64 = "gcc-13" in
+  (* -lm: the vendored OCaml GC references libm (exp, fmin, erf, ...). *)
   let defaults_amd64 =
     { cc = { path = gcc_amd64; flags = "-g -fPIC -Wall -Wpedantic" }
     ; as_ = { path = "nasm"; flags = "-f elf64" }
-    ; ld = { path = gcc_amd64; flags = "" }
+    ; ld = { path = gcc_amd64; flags = "-lm" }
     ; run = { path = ""; flags = "" }
     }
   in

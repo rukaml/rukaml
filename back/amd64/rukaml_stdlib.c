@@ -10,6 +10,53 @@
 
 #include "rukaml_stdlib.h"
 
+/* OCaml 4.14 runtime (vendored in ocaml_gc/). The GC owns all heap
+   allocation; rukaml's legacy two-bank collector is retired.
+   We declare the runtime entry points manually (rather than including the
+   OCaml headers) because the OCaml headers define `value` as an integer
+   word, which conflicts with rukaml's pointer-based `value`. The underlying
+   representation is the same (a pointer-sized word), so the declarations are
+   ABI-compatible. */
+typedef unsigned long uintnat;
+
+/* Allocation (minor and major heap). wosize is the payload word count
+   (excluding the header word); tag is the block tag. */
+extern value caml_alloc(int wosize, int tag);
+extern value caml_alloc_shr(int wosize, int tag);
+/* Write barrier for stores into (possibly major-heap) blocks. */
+extern void caml_modify(value *ptr, value newval);
+/* Register a global root (a pointer to a word that holds a value). */
+extern void caml_register_global_root(value *root);
+/* Runtime initialization. */
+extern void caml_init_domain(void);
+extern void caml_parse_ocamlrunparam(void);
+extern void caml_init_frame_descriptors(void);
+extern void caml_init_gc(uintnat minor_size, uintnat major_size,
+                         uintnat major_incr, uintnat percent_fr,
+                         uintnat percent_m, uintnat window, uintnat custom_maj,
+                         uintnat custom_min, uintnat custom_bsz, uintnat policy);
+extern void caml_init_signals(void);
+extern void caml_minor_collection(void);
+/* Collection counters, exposed by the vendored GC (ocaml_gc/rukaml_gc_stats.c). */
+extern void rukaml_gc_get_stats(unsigned long *minor_collections,
+                                unsigned long *major_collections);
+/* GC tuning knobs (set by caml_parse_ocamlrunparam). */
+extern uintnat caml_init_minor_heap_wsz;
+extern uintnat caml_init_heap_wsz;
+extern uintnat caml_init_heap_chunk_sz;
+extern uintnat caml_init_percent_free;
+extern uintnat caml_init_max_percent_free;
+extern uintnat caml_init_major_window;
+extern uintnat caml_init_custom_major_ratio;
+extern uintnat caml_init_custom_minor_ratio;
+extern uintnat caml_init_custom_minor_max_bsz;
+extern uintnat caml_init_policy;
+/* The current domain state (set by caml_init_domain). */
+struct caml_domain_state;
+extern struct caml_domain_state *Caml_state;
+/* Defined in the vendored amd64.S; not declared in a public header. */
+extern value caml_start_program(struct caml_domain_state *);
+
 /* #define clean_errno() (errno == 0 ? "None" : strerror(errno))
 #define log_error(M, ...) fprintf(stderr, "[ERROR] (%s:%d: errno: %s) " M "\n",
 __FILE__, __LINE__, clean_errno(), ##__VA_ARGS__)
@@ -34,23 +81,21 @@ static uint64_t log_level = 0;
 typedef int64_t rukaml_int_t;
 typedef uint64_t rukaml_uint_t;
 #define Int_val(n) (((int64_t)(n)) >> 1)
+#define Val_int(n) ((value)((((int64_t)(n)) << 1) | 1))
+#define Field(dest, idx) *((value *)dest + idx)
 const size_t rukaml_word_size = 8;
 #define PRIxVAL "lx"
 #define PRIdVAL "ld"
 
-// OCaml-compatible block header: whsize << 10 | color (bits 8-9) | tag (bits
-// 0-7). whsize counts the header word itself. Color is kept 0 (blue) by the
-// legacy two-bank collector but is reserved for the OCaml GC's mark phase.
-#define HEADER(whsize, tag)                                                    \
-  (((uint64_t)(whsize) << 10u) | ((uint64_t)(tag) & 0xFFu))
+// OCaml 4.14 block header: wosize << 10 | color (bits 8-9) | tag (bits 0-7).
+// The size field is the WOSIZE (payload word count, excluding the header
+// word), exactly as OCaml's Make_header stores it. Blocks are allocated by
+// caml_alloc/caml_alloc_shr, which write this header.
 // Payload word count (excludes the header word).
-#define SIZE(ptr) (((*((uint64_t *)ptr - 1)) >> 10) - 1)
+#define SIZE(ptr) (((* ((uint64_t *)ptr - 1)) >> 10))
 #define TAG(ptr) (*((uint64_t *)ptr - 1) & 0xFF)
 
-#define Val_int(n) ((value)((((int64_t)(n)) << 1) | 1))
-
 #define Set_field(dest, idx, newval) *((value *)dest + idx) = newval
-#define Field(dest, idx) *((value *)dest + idx)
 
 #define Clo_code(ans) (Field(ans, 0))
 #define Clo_arity(ans) (Field(ans, 1))
@@ -82,17 +127,10 @@ const size_t rukaml_word_size = 8;
 #define CC3_GET(reg_args, extra_args, i) CC_GET(reg_args, 3, extra_args, i)
 
 
-// normal 00, gray 01, black 11
-#define MAKE_WHITE(ptr) (*ptr = (*ptr & ~(0b11 << 8)))
-#define MAKE_GRAY(ptr) (*ptr = (*ptr | (0b01 << 8)))
-#define MAKE_BLACK(ptr) (*ptr = (*ptr | (0b11 << 8)))
-
 #define MAX_STRING_FROM_STDIN (2 << 15)
 
-int HEAP_SIZE = 1024 * 1024;
 const uint8_t Tuple_tag = 0;
 const uint8_t Array_tag = 1;
-const uint8_t Forward_tag = 250;
 const uint8_t String_tag = 252;
 const uint8_t Closure_tag = 247;
 const uint8_t Extra_args_tag = 243;
@@ -110,68 +148,14 @@ void __mk_err_warning(const char *file, int line, const char *msg) {
 #define mk_err_fatal(msg) __mk_err_fatal(__FILE__, __LINE__, msg)
 #define mk_err_warning(msg) __mk_err_warning(__FILE__, __LINE__, msg)
 
-struct gc_stats {
-  uint64_t gs_allocated_words; // allocated from beginning of the program
-  uint64_t gs_current_bank;    // 0 = first bank, 1 = second
-};
-
-#define INITIAL_GC_STATIC_ROOTS_CAPACITY 64
-
-struct gc_static_roots {
-  uint64_t counter;
-  uint64_t capacity;
-  uint64_t **roots;
-};
-
-struct gc_data {
-  uint64_t ebp;
-  uint64_t *main_bank;
-  uint64_t *main_bank_fin;
-  uint64_t *backup_bank;
-  uint64_t *backup_bank_fin;
-  uint64_t allocated_words; // currently allocated
-  struct gc_stats stats;
-  struct gc_static_roots static_roots;
-};
-
-static struct gc_data GC = {
-    .ebp = 0, .allocated_words = 0, .stats = {.gs_allocated_words = 0},
-    // .static_roots is not compile-time constant, so it is not initialized here
-};
-
-void initialize_gc_static_roots() {
-  GC.static_roots.capacity = INITIAL_GC_STATIC_ROOTS_CAPACITY;
-  GC.static_roots.roots = (uint64_t **)(calloc(INITIAL_GC_STATIC_ROOTS_CAPACITY,
-                                               sizeof(uint64_t *)));
-  if (GC.static_roots.roots == NULL) {
-    mk_err_fatal("memory allocation failed");
-  }
-  GC.static_roots.counter = 0;
-}
-
-void teardown_gc_static_roots() { free(GC.static_roots.roots); }
-
-// TODO! (memory leak)
-//  gc roots can not only be added but also disappear, at least in two cases:
-//  1. shadowing of a global variable
-//  2. mutation of a global variable
-//  some mechanism for removing static roots is needed
-void add_gc_static_root(void **static_root) {
-  if (GC.static_roots.counter >= GC.static_roots.capacity) {
-    uint64_t new_capacity = GC.static_roots.capacity * 2;
-    uint64_t **new_roots = (uint64_t **)realloc(
-        GC.static_roots.roots, new_capacity * sizeof(uint64_t *));
-    if (new_roots == NULL) {
-      mk_err_fatal("memory allocation failed");
-    }
-    GC.static_roots.capacity = new_capacity;
-    GC.static_roots.roots = new_roots;
-  }
-
-  GC.static_roots.roots[GC.static_roots.counter++] = (uint64_t *)static_root;
-}
-
 uint64_t allocated_closures = 0;
+
+/* Cumulative count of payload words handed out by rukaml_alloc_block /
+   rukaml_alloc_block_major. The OCaml GC's own stat_minor_words only counts
+   words that have already been swept by a minor collection (it omits the
+   words still outstanding in the young arena), so we keep our own counter to
+   report a stable "total allocated" figure. */
+static uint64_t rukaml_total_allocated_words = 0;
 
 static void *rukaml_sys_argv = NULL; // private field
 
@@ -208,9 +192,26 @@ void rukaml_init_argv(int argc, char **argv) {
   }
 
   rukaml_sys_argv = arr;
+  // sys_argv holds heap blocks, so it must be a GC root.
+  caml_register_global_root((value *)&rukaml_sys_argv);
 }
 
-void rukaml_initialize(uint64_t ebp, int argc, char **argv) {
+/* The C argv, stashed by rukaml_caml_init so that rukaml_init_argv (called
+   later from the OCaml program, once the allocation pointer is live) can
+   build the argv array. */
+static int rukaml_c_argc = 0;
+static char **rukaml_c_argv = NULL;
+
+/* Build the argv array from the stashed C argv. Must be called from the
+   OCaml program (via caml_c_call) so that the allocation pointer (r15) is
+   set up. */
+void rukaml_init_argv_from_globals(void) {
+  rukaml_init_argv(rukaml_c_argc, rukaml_c_argv);
+}
+
+/* Initialize the OCaml 4.14 runtime (the GC). This must be called before
+   caml_start_program. It does not allocate from the OCaml heap. */
+void rukaml_caml_init(int argc, char **argv) {
   setbuf(stdout, NULL);
   {
     char *env = getenv("RUKAMLRUNPARAM");
@@ -227,13 +228,6 @@ void rukaml_initialize(uint64_t ebp, int argc, char **argv) {
           log_level = v;
           break;
         }
-        case 'm': {
-          long v = strtol(temp + 2, (char **)NULL, 10);
-          assert(v > 0);
-          logGC("Setting heap size to be %ld words\n", v);
-          HEAP_SIZE = (uint32_t)v;
-          break;
-        }
         default:
           fprintf(stderr, "Unrecongnized env switch\n");
           break;
@@ -242,119 +236,68 @@ void rukaml_initialize(uint64_t ebp, int argc, char **argv) {
       }
     }
   }
-  GC.ebp = ebp;
-  logGC("%s. EBP=0x%lX\n", __func__, GC.ebp);
-  const uint64_t size = sizeof(uint64_t *) * HEAP_SIZE;
-  GC.main_bank = malloc(size);
-  GC.main_bank_fin = GC.main_bank + HEAP_SIZE;
-  GC.backup_bank = malloc(size);
-  GC.backup_bank_fin = GC.backup_bank + HEAP_SIZE;
-  GC.allocated_words = 0;
-  GC.stats.gs_current_bank = 0;
 
-  initialize_gc_static_roots();
-  rukaml_init_argv(argc, argv);
-  add_gc_static_root(&rukaml_sys_argv); // sys_argv needs to be a static root
-  ; // because it's allocated via rukaml_alloc_block
-  ; // otherwise GC may collect its block.
+  rukaml_c_argc = argc;
+  rukaml_c_argv = argv;
+
+  /* Initialize the domain (sets up Caml_state). */
+  caml_init_domain();
+  /* Parse OCAMLRUNPARAM for the GC tuning knobs. */
+  caml_parse_ocamlrunparam();
+  /* Build the frame-descriptor hash table from caml_frametable. */
+  caml_init_frame_descriptors();
+  /* The top of the stack is the address of a local; the GC uses it as the
+     upper bound of the stack. */
+  char tos;
+  /* top_of_stack sits at byte offset 200 in caml_domain_state (verified
+     against the 4.14.2 layout); the domain-state header is not included
+     here to avoid the `value` type clash. */
+  *(char **)((char *)Caml_state + 200) = &tos;
+  /* Initialize the GC (page table, minor/major heaps). */
+  caml_init_gc(caml_init_minor_heap_wsz, caml_init_heap_wsz,
+               caml_init_heap_chunk_sz, caml_init_percent_free,
+               caml_init_max_percent_free, caml_init_major_window,
+               caml_init_custom_major_ratio, caml_init_custom_minor_ratio,
+               caml_init_custom_minor_max_bsz, caml_init_policy);
+  /* Install the signal handlers (async-safe GC triggering). */
+  caml_init_signals();
 }
 
-// The alignment check keeps tagged immediates (which are odd) from being
-// mistaken for heap blocks when their numeric value happens to fall inside a
-// bank's address range.
-static bool is_old_bank(uint64_t *ptr) {
-  return ((uint64_t)ptr & 7) == 0 && GC.main_bank <= ptr &&
-         ptr < GC.main_bank_fin;
+/* Legacy entry point, kept as a no-op for backward compatibility with the C
+   unit tests (which call it directly). The real initialization is done by
+   rukaml_caml_init (called from main). */
+void rukaml_initialize(uint64_t ebp, int argc, char **argv) {
+  (void)ebp;
+  (void)argc;
+  (void)argv;
 }
 
-static bool is_backup_bank(uint64_t *ptr) {
-  return ((uint64_t)ptr & 7) == 0 && GC.backup_bank <= ptr &&
-         ptr < GC.backup_bank_fin;
+/* The C entry point. Initializes the OCaml runtime and hands control to the
+   compiled program (caml_program) via caml_start_program. The program's
+   (tagged) result becomes the process exit code. */
+int main(int argc, char **argv) {
+  rukaml_caml_init(argc, argv);
+  value res = caml_start_program(Caml_state);
+  return (int)Int_val(res);
 }
 
-void dfs(uint64_t *allocated, uint64_t *root) {
-  if (is_backup_bank(root))
-    return;
-  if (!is_old_bank(root))
-    return;
-
-  uint8_t tag = TAG(root);
-  logGC("%s root = 0x%lX, tag = %u\n", __func__, (uint64_t)root, tag);
-  if (tag == Forward_tag)
-    return;
-  uint64_t size = SIZE(root);
-  assert(size >= 1);
-  if (*allocated + size + 1 > HEAP_SIZE)
-    mk_err_fatal("GC: out of memory in backup bank");
-  uint64_t *new_loc = GC.backup_bank + *allocated + 1;
-  logGC("new_loc = 0x%lX\n", (uint64_t)new_loc);
-  memcpy(new_loc - 1, root - 1, (size + 1) * sizeof(uint64_t));
-  *allocated += size + 1;
-  logGC("Copying %lX to %lX\n", (uint64_t)root, (uint64_t)(new_loc));
-  root[-1] = HEADER(2, Forward_tag); // whsize: header + 1 pointer word
-  root[0] = (uint64_t)new_loc;
-  for (uint64_t i = 0; i < size; ++i) {
-    uint64_t *child = (uint64_t *)new_loc[i];
-    if (is_old_bank(child)) {
-      if (TAG(child) != Forward_tag)
-        dfs(allocated, child);
-      new_loc[i] = *child;
-    }
-  }
-  logGC("%s root = 0x%lX finished\n", __func__, (uint64_t)root);
-}
-
+/* Force a minor collection. The OCaml GC is normally triggered
+   automatically; this is kept for programs that explicitly request a
+   collection. It must be entered via caml_c_call so that the stack roots
+   are reachable. */
 void rukaml_gc_compact(uint64_t rsp) {
-  assert(GC.ebp >= rsp);
-  logGC("=== %s. EBP=0x%lX, RSP=0x%lX\n", __func__, GC.ebp, rsp);
-  logGC("stack width = 0x%lX / 8\n", GC.ebp - rsp);
-  uint64_t cur = GC.ebp;
-  uint64_t new_size = 0;
-
-  logGC("begin stack walking\n");
-  for (uint64_t cur = GC.ebp; cur >= rsp; cur -= 8) {
-    uint64_t *obj = *((uint64_t **)cur);
-    if (is_old_bank(obj)) {
-      if (SIZE(obj) > HEAP_SIZE)
-        continue;
-
-      logGC("\t0x%lX a candidate?\n", (uint64_t)obj);
-      if (TAG(obj) != Forward_tag) {
-        dfs(&new_size, obj);
-      }
-
-      *((uint64_t *)cur) = *obj;
-    }
-  }
-
-  logGC("begin static roots walking\n");
-  for (uint64_t i = 0; i < GC.static_roots.counter; i++) {
-    uint64_t *root = GC.static_roots.roots[i];
-    uint64_t *obj = (uint64_t *)(*root);
-    if (!is_old_bank(obj) || is_backup_bank(obj))
-      continue;
-
-    if (TAG(obj) != Forward_tag)
-      dfs(&new_size, obj);
-
-    *root = *obj;
-  }
-
-  GC.allocated_words = new_size;
-
-  // swap banks
-  uint64_t *tmp = GC.main_bank;
-  GC.main_bank = GC.backup_bank;
-  GC.backup_bank = tmp;
-  GC.main_bank_fin = GC.main_bank + HEAP_SIZE;
-  GC.backup_bank_fin = GC.backup_bank + HEAP_SIZE;
+  (void)rsp;
+  caml_minor_collection();
 }
 
 void rukaml_gc_print_stats(void) {
+  unsigned long minor_coll = 0, major_coll = 0;
+  rukaml_gc_get_stats(&minor_coll, &major_coll);
   printf("GC statistics\n");
-  printf("Total allocations: %ld(words)\n", GC.stats.gs_allocated_words);
-  printf("Currently allocated: %ld(words)\n", GC.allocated_words);
-  printf("Current bank: %ld\n", GC.stats.gs_current_bank);
+  printf("Total allocations: %llu(words)\n",
+         (unsigned long long)rukaml_total_allocated_words);
+  printf("Minor collections: %lu\n", minor_coll);
+  printf("Major collections: %lu\n", major_coll);
   fflush(stdout);
 }
 
@@ -363,12 +306,13 @@ void rukaml_print_alloc_closure_count(void) {
   fflush(stdout);
 }
 
-// Values are either tagged immediates (odd, or 0/2 for unit/false/true) or
-// pointers to 8-byte-aligned heap blocks.
+// Values are either tagged immediates (odd, or 0/1/2 for unit/false/true/[])
+// or pointers to 8-byte-aligned heap blocks. A value is a block iff it is
+// even, 8-aligned, and not one of the small immediates (0/2).
 #define IS_BLOCK(v)                                                            \
-  ((((uint64_t)(v)) & 1) == 0 &&                                               \
-   (is_backup_bank((uint64_t *)v) || is_old_bank((uint64_t *)v)))
+  ((((uint64_t)(v)) & 1) == 0 && ((uint64_t)(v) & 7) == 0 && (uint64_t)(v) >= 8)
 #define IS_IMM(v) (!IS_BLOCK(v))
+
 
 void rukaml_print_int(int64_t x) {
   printf("%s %ld\n", __func__, Int_val(x));
@@ -423,7 +367,7 @@ void **rukaml_array_read_in(void **str) {
 }
 
 void rukaml_array_set(void **arr, uint64_t n, void *a) {
-  assert(is_backup_bank((value)arr) || is_old_bank(((value)arr)));
+  assert(IS_BLOCK(arr));
 
   n = Int_val(n);
   assert(TAG(arr) == Array_tag);
@@ -431,7 +375,9 @@ void rukaml_array_set(void **arr, uint64_t n, void *a) {
     fprintf(stderr, "Index out of bounds");
     exit(1);
   }
-  arr[n] = a;
+  /* Write barrier: the array may have been promoted to the major heap by a
+     minor collection, in which case the store must be seen by the major GC. */
+  caml_modify((value *)arr + n, (value)a);
   return;
 }
 
@@ -474,21 +420,31 @@ value copy_closure(value src) {
   return dst;
 }
 
+/* Allocate a block of [size] words with the given [tag] in the OCaml minor
+   heap. Must be called with the OCaml allocation pointer (r15) set up, i.e.
+   from OCaml code or from C code entered via caml_c_call. */
 void *rukaml_alloc_block(uint64_t size, uint64_t tag) {
-  if (GC.allocated_words + size + 1 > HEAP_SIZE) {
-    mk_err_fatal("Not enough memory");
+  if (getenv("RUKAML_DBG_CCALL") != NULL) {
+    /* last_return_address at offset 424, bottom_of_stack at 416 in
+       caml_domain_state (computed from domain_state.tbl). */
+    uint64_t *ds = (uint64_t *)Caml_state;
+    fprintf(stderr, "[CCALL] alloc_block size=%llu tag=%llu last_ret=0x%llx "
+            "bot_stack=0x%llx\n",
+            (unsigned long long)size, (unsigned long long)tag,
+            (unsigned long long)ds[27], (unsigned long long)ds[26]);
   }
-  uint64_t **rez = (uint64_t **)(GC.main_bank + GC.allocated_words);
-  GC.allocated_words += size + 1;
-  GC.stats.gs_allocated_words += size + 1;
-  *rez = (uint64_t *)HEADER(size + 1, tag); // whsize includes the header word
-  assert(SIZE(rez + 1) == size);
-  assert(TAG(rez + 1) == tag);
+  value block = caml_alloc((int)size, (int)tag);
+  rukaml_total_allocated_words += size;
+  logGC("A block %lX is created.\n", (uint64_t)block);
+  return (void *)block;
+}
 
-  logGC("A block %lX is created. Allocated words = %lu\n", (uint64_t)(rez + 1),
-        GC.allocated_words);
-
-  return rez + 1;
+/* Allocate a block in the OCaml major heap. Does not require the allocation
+   pointer (r15) to be set up, so it can be called from any C code. */
+void *rukaml_alloc_block_major(uint64_t size, uint64_t tag) {
+  value block = caml_alloc_shr((int)size, (int)tag);
+  rukaml_total_allocated_words += size;
+  return (void *)block;
 }
 
 uint64_t rukaml_block_tag(void **obj) {

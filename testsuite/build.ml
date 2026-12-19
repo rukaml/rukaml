@@ -83,18 +83,30 @@ module Target = struct
   (target %s)
   (deps %s)
   (mode (promote (until-clean) (into exe)))
-  (action (system "%s %%{deps} -o %%{target}")))
+  (action (system "%s %%{deps}%s -o %%{target}")))
 |}
   ;;
 
   (** Link object file with runtime to produce executable. [extra] are
       additional link inputs (e.g. the OCaml GC static archive for amd64)
-      placed between the runtime and the generated object file. *)
+      placed between the runtime and the generated object file. The link
+      command's flags (e.g. -lm) are placed after the inputs so that they
+      resolve the inputs' undefined references. *)
   let link tgt (input : [ `Assemble ] art_located) ~(runtime : Path.t)
       ~(extra : Path.t list)
     : [ `Link ] art option
     =
     let* cmd = tgt.link_cmd in
+    let words =
+      let ws = Stdlib.String.split_on_char ' ' cmd in
+      List.filter ~f:(fun w -> Stdlib.String.length w > 0) ws
+    in
+    let binary, flags =
+      match words with
+      | [] -> failwith "empty link command"
+      | [ b ] -> b, ""
+      | b :: rest -> b, " " ^ String.concat ~sep:" " rest
+    in
     let name = String.chop_suffix_if_exists input.art.name ~suffix:".o" ^ ".exe" in
     let input = Path.append_part input.dir input.art.name in
     let deps =
@@ -102,7 +114,7 @@ module Target = struct
         ((Path.to_string runtime :: List.map extra ~f:Path.to_string)
          @ [ Path.to_string input ])
     in
-    let rule = spf link_rule name deps cmd in
+    let rule = spf link_rule name deps binary flags in
     return { name; rule }
   ;;
 
@@ -394,13 +406,16 @@ module Test = struct
       in
       let runtime = Path.of_string (spf "back/%s/rukaml_stdlib.o" tgt.name) in
       let runtime = Path.append Path.dot_dot @@ Path.append root runtime in
-      (* The amd64 backend links the vendored OCaml GC static archive. *)
+      (* The amd64 backend links the vendored OCaml GC static archive and the
+         stubs for OCaml symbols not part of the GC proper. *)
       let extra =
         if String.equal tgt.name "amd64"
         then
           [
             Path.append Path.dot_dot
               (Path.append root (Path.of_string "back/amd64/ocaml_gc.a"));
+            Path.append Path.dot_dot
+              (Path.append root (Path.of_string "back/amd64/caml_stubs.o"));
           ]
         else []
       in

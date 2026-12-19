@@ -10,8 +10,6 @@ typedef uint64_t *value;
 
 void rukaml_initialize (uint64_t ebp, int argc, char **argv);
 
-void dfs (uint64_t *allocated, uint64_t *root);
-
 void rukaml_gc_compact (uint64_t rsp);
 void rukaml_gc_print_stats (void);
 void rukaml_print_alloc_closure_count (void);

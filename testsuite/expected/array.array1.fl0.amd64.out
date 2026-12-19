@@ -1,6 +1,6 @@
 section .note.GNU-stack noalloc noexec nowrite progbits
 section .text
-extern add_gc_static_root
+extern caml_register_global_root
 extern rukaml_alloc_closure
 extern rukaml_alloc_extra_args
 extern rukaml_print_int
@@ -19,6 +19,7 @@ extern rukaml_block_tag
 extern rukaml_block_nth
 extern rukaml_match_failure
 extern rukaml_initialize
+extern rukaml_init_argv_from_globals
 extern rukaml_gc_compact
 extern rukaml_gc_print_stats
 extern rukaml_print_alloc_closure_count
@@ -44,19 +45,11 @@ extern rukaml_end_of_input
 extern rukaml_input_char
 extern rukaml_argv
 extern rukaml_trace_val
+extern caml_c_call
 
 section .bss
   rukaml_discard: resq 1
 
-
-        section .text
-        _start:
-              push    rbp
-              mov     rbp, rsp   ; prologue
-              call main
-              mov rdi, rax    ; rdi stores return code (already untagged by main)
-              mov rax, 60     ; exit syscall
-              syscall
 section .text
 rukaml_init_global_immediates:
   push rbp
@@ -64,29 +57,34 @@ rukaml_init_global_immediates:
   pop rbp
   ret ;;; rukaml_init_global_immediates
 section .text
-GLOBAL main
+GLOBAL caml_program
 
-main:
+caml_program:
   push rbp
   mov  rbp, rsp
-  push rdi          ; save argc
-  push rsi          ; save argv
-  mov rdi, rbp      ; ebp  (for gc initialization)
-  mov rsi, [rsp+8]  ; argc (for Sys.argv initialization)
-  mov rdx, [rsp]    ; argv (for Sys.argv initialization)
-  call rukaml_initialize
+  mov r15, [r14+8]  ; sync alloc ptr with Caml_state->young_ptr
+  lea rax, [rel rukaml_init_argv_from_globals]
+  call caml_c_call
   gc_ret_1:
   gc_ret_2:
   call rukaml_init_global_immediates
   gc_ret_3:
   gc_ret_4:
-  pop rsi           ; pass argv to main
-  pop rdi           ; pass argc to main
   sub rsp, 24 ; allocate for local variables temp4, temp2, temp1
   sub rsp, 8 ; allocate padding for locals
+  mov rax, 4 ; zero-init local slots (GC coarse roots)
+  mov r8, rsp
+  xor edx, edx
+  zero_locals_7:
+  mov [r8], rdx
+  add r8, 8
+  dec rax
+  jnz zero_locals_7
   mov rdi, 4 ; array size
   mov rsi, 1 ; array tag
-  call rukaml_alloc_block
+  mov r15, [r14+8]  ; sync alloc ptr with Caml_state->young_ptr
+  lea rax, [rel rukaml_alloc_block]
+  call caml_c_call
   gc_ret_5:
   sub rsp, 16 ; push array
   mov qword [rsp], rax
@@ -110,7 +108,9 @@ main:
   mov qword rdi, rdx  ; access local var "temp1" [2/2]
   mov qword rsi,  3
   mov qword rdx,  85
-  call rukaml_array_set
+  mov r15, [r14+8]  ; sync alloc ptr with Caml_state->young_ptr
+  lea rax, [rel rukaml_array_set]
+  call caml_c_call
   gc_ret_6:
   add rsp, 32
   mov [rbp-16], rax
@@ -120,143 +120,61 @@ main:
   gc_ret_7:
   mov [rbp-24], rax
   mov rdi, [rbp-24]
-  call rukaml_print_int
+  mov r15, [r14+8]  ; sync alloc ptr with Caml_state->young_ptr
+  lea rax, [rel rukaml_print_int]
+  call caml_c_call
   gc_ret_8:
   mov rax, rax
   add rsp, 8 ; deallocate padding for locals
   add rsp, 24 ; deallocate local variables temp4, temp2, temp1
   shr rax, 1 ; untag exit code
   pop rbp
-  ret  ;;;; main
+  ret  ;;;; caml_program
 section .data
+extern caml_system__frametable
 GLOBAL caml_frametable
 caml_frametable:
   dq frametable
+  dq caml_system__frametable
   dq 0
 frametable:
   dq 8
   dq gc_ret_1
-  dw 32
   dw 16
-  dw 0
   dw 1
-  dw 3
-  dw 5
-  dw 7
-  dw 8
-  dw 9
-  dw 11
-  dw 13
-  dw 15
-  dw 16
-  dw 17
-  dw 19
-  dw 21
-  dw 23
-  dw 25
+  dw 0
   align 8
   dq gc_ret_2
-  dw 32
   dw 16
-  dw 0
   dw 1
-  dw 3
-  dw 5
-  dw 7
-  dw 8
-  dw 9
-  dw 11
-  dw 13
-  dw 15
-  dw 16
-  dw 17
-  dw 19
-  dw 21
-  dw 23
-  dw 25
+  dw 0
   align 8
   dq gc_ret_3
-  dw 32
   dw 16
-  dw 0
   dw 1
-  dw 3
-  dw 5
-  dw 7
-  dw 8
-  dw 9
-  dw 11
-  dw 13
-  dw 15
-  dw 16
-  dw 17
-  dw 19
-  dw 21
-  dw 23
-  dw 25
+  dw 0
   align 8
   dq gc_ret_4
-  dw 32
   dw 16
-  dw 0
   dw 1
-  dw 3
-  dw 5
-  dw 7
-  dw 8
-  dw 9
-  dw 11
-  dw 13
-  dw 15
-  dw 16
-  dw 17
-  dw 19
-  dw 21
-  dw 23
-  dw 25
+  dw 0
   align 8
   dq gc_ret_5
   dw 48
-  dw 18
-  dw 0
-  dw 1
-  dw 3
   dw 5
-  dw 7
+  dw 0
   dw 8
-  dw 9
-  dw 11
-  dw 13
-  dw 15
   dw 16
-  dw 17
-  dw 19
-  dw 21
-  dw 23
   dw 24
-  dw 25
   dw 32
   align 8
   dq gc_ret_6
   dw 80
-  dw 22
-  dw 0
-  dw 1
-  dw 3
-  dw 5
-  dw 7
-  dw 8
   dw 9
-  dw 11
-  dw 13
-  dw 15
+  dw 0
+  dw 8
   dw 16
-  dw 17
-  dw 19
-  dw 21
-  dw 23
   dw 24
-  dw 25
   dw 32
   dw 40
   dw 48
@@ -265,45 +183,19 @@ frametable:
   align 8
   dq gc_ret_7
   dw 48
-  dw 18
-  dw 0
-  dw 1
-  dw 3
   dw 5
-  dw 7
+  dw 0
   dw 8
-  dw 9
-  dw 11
-  dw 13
-  dw 15
   dw 16
-  dw 17
-  dw 19
-  dw 21
-  dw 23
   dw 24
-  dw 25
   dw 32
   align 8
   dq gc_ret_8
   dw 48
-  dw 18
-  dw 0
-  dw 1
-  dw 3
   dw 5
-  dw 7
+  dw 0
   dw 8
-  dw 9
-  dw 11
-  dw 13
-  dw 15
   dw 16
-  dw 17
-  dw 19
-  dw 21
-  dw 23
   dw 24
-  dw 25
   dw 32
   align 8
