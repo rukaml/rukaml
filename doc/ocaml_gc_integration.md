@@ -741,7 +741,9 @@ bit us along the way.
 ### 7.1 Entry point
 
 The compiled program's entry is named **`caml_program`** (not `main`). The C
-runtime (`back/amd64/rukaml_stdlib.c`) provides the real `main`:
+entry point lives in **`back/amd64/rukaml_main.c`** (a separate translation
+unit from `rukaml_stdlib.c`, so the C unit test can link the stdlib without a
+clashing `main` — see §7.10):
 
 ```c
 int main(int argc, char **argv) {
@@ -956,21 +958,32 @@ The old collector (`dfs`, `is_old_bank`, `is_backup_bank`, the `main_bank` /
 `rukaml_sys_argv` as a global C root). The rv64 backend keeps its own copy of
 the old collector (untouched, out of scope).
 
-### 7.10 The C unit test is disabled
+### 7.10 The C unit test
 
-`back/amd64/stdlib_cunit.{c,t}` (a CUnit test of `rukaml_print_int`) is
-disabled:
+`back/amd64/stdlib_cunit.{c,t}` is a CUnit test of `rukaml_print_int`. It was
+disabled during the GC swap and then re-enabled. Three things had to change:
 
-1. it links `rukaml_stdlib.o`, which now defines the C `main` entry point,
-   conflicting with CUnit's own `main`;
-2. it allocates via `rukaml_alloc_closure` without initializing the OCaml
-   runtime (`Caml_state` is NULL → `caml_alloc` would crash);
-3. its `caml_*` stubs would duplicate symbols from `ocaml_gc.a` /
-   `caml_stubs.o`.
+1. **`main` moved out of the stdlib.** The test links `rukaml_stdlib.o` and
+   provides CUnit's own `main`, so the stdlib must not define `main`. The C
+   entry point now lives in `back/amd64/rukaml_main.c` (§7.1); the compiled
+   programs link `rukaml_main.o` alongside `rukaml_stdlib.o`.
+2. **The test initializes the runtime.** It calls `rukaml_caml_init` before
+   allocating, so `caml_alloc` (via `rukaml_alloc_closure`) has a live
+   `Caml_state`. C-side `caml_alloc` works without the `%r15` allocation
+   pointer (it drives `Caml_state->young_ptr` directly); `%r15` is only needed
+   by the asm `caml_alloc1/2/3/N` path.
+3. **The stubs were trimmed.** The test links the real `ocaml_gc.a` +
+   `caml_stubs.o`, so the old `caml_exn_*` / `caml_apply2/3` / `caml_globals`
+   stubs (which would now duplicate real symbols) were removed. It still
+   provides `caml_program` (referenced by name from `caml_start_program`) and
+   `caml_frametable`.
 
-`stdlib_cunit.c` is kept as a reference; `stdlib_cunit.t` was removed because
-dune ≥ 3.25 auto-detects `.t` files as cram tests even without a stanza. The
-testsuite covers `rukaml_print_int` extensively, so no coverage is lost.
+**Latent upstream bug found this way.** `caml_frametable` must be
+**non-empty**: `caml_init_frame_descriptors` builds a linked list from it and
+`init_frame_descriptors` (`roots_nat.c:159`) dereferences the list tail, which
+is NULL for an empty table. Real programs never hit this (the runtime always
+ships a frametable), but the test does, so it supplies a single
+zero-descriptor frametable. The vendored GC is left unpatched.
 
 ### 7.11 Debug instrumentation
 

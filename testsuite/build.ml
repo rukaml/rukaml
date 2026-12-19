@@ -406,12 +406,16 @@ module Test = struct
       in
       let runtime = Path.of_string (spf "back/%s/rukaml_stdlib.o" tgt.name) in
       let runtime = Path.append Path.dot_dot @@ Path.append root runtime in
-      (* The amd64 backend links the vendored OCaml GC static archive and the
-         stubs for OCaml symbols not part of the GC proper. *)
+      (* The amd64 backend links the C entry point (rukaml_main.o; it
+         references caml_start_program, so it must precede the archive that
+         defines it), the vendored OCaml GC static archive, and the stubs for
+         OCaml symbols not part of the GC proper. *)
       let extra =
         if String.equal tgt.name "amd64"
         then
           [
+            Path.append Path.dot_dot
+              (Path.append root (Path.of_string "back/amd64/rukaml_main.o"));
             Path.append Path.dot_dot
               (Path.append root (Path.of_string "back/amd64/ocaml_gc.a"));
             Path.append Path.dot_dot

@@ -42,12 +42,42 @@
  (action
   (system "%{read:../../cc_amd64} -c %{src} -o %{target}")))
 
-; The C unit test is disabled while the OCaml GC is being integrated:
-; 1. it links rukaml_stdlib.o, which now defines the C main entry point,
-;    conflicting with CUnit's own main;
-; 2. it allocates through rukaml_alloc_closure without initializing the
-;    OCaml runtime (Caml_state is NULL);
-; 3. its caml_* stubs would duplicate symbols from ocaml_gc.a / caml_stubs.o.
-; stdlib_cunit.c is kept as a reference; stdlib_cunit.t was removed because
-; dune auto-detects .t files as cram tests. Re-enabling requires rewriting
-; the test to initialize the OCaml GC first.
+(rule
+ (target rukaml_main.o)
+ (enabled_if
+  (not
+   (= none %{read:../../cc_amd64})))
+ (deps
+  (:src rukaml_main.c)
+  rukaml_stdlib.h)
+ (action
+  (system "%{read:../../cc_amd64} -I ocaml_gc -c %{src} -o %{target}")))
+
+; C unit test. Links rukaml_stdlib.o (which no longer defines `main` -- that
+; lives in rukaml_main.c) together with the vendored OCaml GC and the link
+; stubs, so the test can drive real allocations through the OCaml runtime.
+; The test initializes the GC via rukaml_caml_init before allocating.
+(rule
+ (target stdlib_cunit.exe)
+ (enabled_if
+  (and
+   (= %{architecture} amd64)
+   (not
+    (= none %{read:../../cc_amd64}))))
+ (deps
+  (:src stdlib_cunit.c)
+  (:stdlib rukaml_stdlib.o)
+  (:gc ocaml_gc.a)
+  (:stubs caml_stubs.o)
+  rukaml_stdlib.h)
+ (action
+  (system "%{read:../../cc_amd64} %{stdlib} %{gc} %{stubs} %{src} -lcunit -lm -o %{target}")))
+
+(cram
+ (enabled_if
+  (and
+   (= %{architecture} amd64)
+   (not
+    (= none %{read:../../cc_amd64}))))
+ (applies_to stdlib_cunit)
+ (deps stdlib_cunit.exe))
