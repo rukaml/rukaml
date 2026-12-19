@@ -13,9 +13,9 @@ sequence, quirks). This file is the *execution* plan.
 |------|----------|
 | Scope | Copy OCaml 4.14.2 GC sources into the AMD64 runtime; replace the current allocator + collector; keep the minor+major generational design |
 | Backends | AMD64 only; rv64/rv32/llvm runtimes untouched |
-| `gc_compact` / `gc_stats` | Keep the C symbols. `gc_compact` → no-op; `gc_stats` → OCaml `caml_gc_stats` fields. Update the tests that assert the old format |
+| `gc_compact` / `gc_stats` | Keep the C symbols. `gc_compact` → `caml_minor_collection` (a real minor collection); `gc_stats` → OCaml collection counters + a rukaml-side allocated-words counter. Update the tests that assert the old format |
 | Representation | Migrate AMD64 to OCaml's value model **first** (tagged immediates, header color bits, `whsize`, low-bit `IS_BLOCK`) — a hard prerequisite for the GC |
-| Root discovery | **Stock frame descriptors** (mandatory in 4.14 — there is no pluggable stack scanner). **Coarse** `live_ofs`: every local slot + all 13 `gc_regs`. Sound because both scan paths filter candidates through the page table (`caml_darken`: `Is_block && Is_in_heap`; `caml_oldify_one`: `Is_block && Is_young`) |
+| Root discovery | **Stock frame descriptors** (mandatory in 4.14 — there is no pluggable stack scanner). **Coarse** `live_ofs`: every local slot, **no register roots** (the allocation points are C calls entered via `caml_c_call`, which does not populate `gc_regs`; a register root would dereference NULL). Sound because (a) every live value sits in an `rbp`-relative stack slot at each allocation point, and (b) local slots are **zero-initialized** in the prologue, so scanned garbage is `Val_unit`, not a fake young block (see quirks doc §7.3–7.4) |
 | C calls | Route every rukaml→C call through **`caml_c_call`** so C functions (incl. `rukaml_applyN`) may allocate; the C frame is excluded from the walk. C functions use `CAMLlocal` for values held across an allocation |
 | Write barrier | Emit `call caml_modify` at major-heap field stores |
 | Phasing | Multiple green commits (see below); representation migration before the GC swap |
@@ -29,13 +29,17 @@ sequence, quirks). This file is the *execution* plan.
 - **Allocation** — `caml_alloc1/2/3/N` (minor, asm) and `caml_alloc_shr`
   (major). Replaces `rukaml_alloc_block` / `rukaml_alloc_closure` /
   `rukaml_alloc_extra_args`.
-- **Stack roots** — a `frame_descr` per allocation site: `retaddr` = the label
-  immediately after `call caml_call_gc`; `frame_size` = 16-aligned frame incl.
-  the return address; `live_ofs` = all local slots (even, sp-relative) + all 13
-  `gc_regs` (odd: `rax,rbx,rdi,rsi,rdx,rcx,r8,r9,r12,r13,r10,r11,rbp`).
-  Collected into a per-module frametable, registered in `caml_frametable[]`.
-- **Global roots** — `.bss` globals registered via `caml_register_global_root`
-  (shim over the existing `add_gc_static_root` call sites).
+- **Stack roots** — a `frame_descr` per call return address: `retaddr` = the
+  label immediately after the `call`; `frame_size` = the exact frame size
+  (a multiple of 8) incl. the return address; `live_ofs` = all local slots
+  (even, sp-relative), **no register roots** (`caml_c_call` does not populate
+  `gc_regs`). Local slots are zero-initialized in the prologue so the coarse
+  scan never sees uninitialized garbage. Collected into a per-module frametable,
+  registered in `caml_frametable[]` alongside the runtime's own
+  `caml_system__frametable` (the `0xFFFF` sentinel that terminates the walk).
+- **Global roots** — globals that hold OCaml values registered directly via
+  `caml_register_global_root` (the legacy `add_gc_static_root` registry was
+  retired in C5).
 - **C calls** — `lea <fn>,%rax; call caml_c_call` (args still in `%rdi`–`%r9`).
   `caml_c_call` sets `bottom_of_stack`/`last_return_address` so the walk resumes
   at the rukaml frame; the C frame is never walked.
