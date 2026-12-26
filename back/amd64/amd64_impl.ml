@@ -1585,7 +1585,39 @@ section .text
       | ANF.ANF_vb (_flg, Apat_const const, cexpr) ->
         let fresh = ANF.gensym_id ~prefix:"match" () in
         Toplevel.extend fresh ~kind:(Immediate Match);
-        emit_global_match ppf fresh const cexpr);
+        emit_global_match ppf fresh const cexpr
+      | ANF.ANF_vbs (_flg, h, tl) ->
+        let members =
+          List.filter_map
+            (fun (p, body) ->
+               match p with
+               | ANF.Apat_var { hum_name = "main"; _ } ->
+                 let name = Ident.ident "main" 0 in
+                 Toplevel.extend name ~kind:Main;
+                 Some (name, body)
+               | ANF.Apat_var name ->
+                 let pats, _ = Compile_lib.ANF.group_abstractions body in
+                 (match List.length pats with
+                  | 0 -> Toplevel.extend name ~kind:(Immediate Constant)
+                  | argc -> Toplevel.extend name ~kind:(Function { argc }));
+                 Some (name, body)
+               | _ -> None)
+            (h :: tl)
+        in
+        List.iter
+          (fun (name, body) ->
+             if String.equal name.Ident.hum_name "main"
+             then
+               Opts.disable_locally TailCall (fun () ->
+                 emit_global_function ppf name body)
+             else (
+               let pats, _ = Compile_lib.ANF.group_abstractions body in
+               if List.length pats = 0
+               then
+                 Opts.disable_locally TailCall (fun () ->
+                   emit_global_constant ppf name body)
+               else emit_global_function ppf name body))
+          members);
     Format.pp_print_flush ppf ());
   Result.Ok ()
 ;;

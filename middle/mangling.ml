@@ -119,6 +119,22 @@ let mangle_names_stru_item ~(bounded : Ident.t list) : ANF.stru_item -> ANF.stru
     ANF.ANF_vb (Frontend.Parsetree.Recursive, lhs, rhs)
   | ANF.ANF_vb (flg, ((Apat_any | Apat_const _ | Apat_unit) as lhs), rhs) ->
     ANF.ANF_vb (flg, lhs, mangle_names_e ~bounded rhs)
+  | ANF.ANF_vbs (flg, h, tl) ->
+    let members = h :: tl in
+    List.iter
+      (fun (p, _) ->
+         match p with
+         | ANF.Apat_var name -> mangle_single_name name
+         | _ -> ())
+      members;
+    let mangle_member (p, rhs) =
+      match p with
+      | ANF.Apat_var name -> ANF.Apat_var (find name), mangle_names_e ~bounded rhs
+      | _ -> p, mangle_names_e ~bounded rhs
+    in
+    (match List.map mangle_member members with
+     | h :: tl -> ANF.ANF_vbs (flg, h, tl)
+     | [] -> assert false)
 ;;
 
 let mangle_names_stru ~(bounded : Ident.t list) : ANF.stru -> ANF.stru =
