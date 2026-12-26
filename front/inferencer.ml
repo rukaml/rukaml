@@ -26,6 +26,7 @@ type error =
   | `Unbound_type of string
   | `Constructor_arity_mismatch of string
   | `Constructor_name_duplicates of string
+  | `Binding_name_duplicates of string
   | `InvalidFormatString of string
   ]
 
@@ -48,6 +49,8 @@ let pp_error ppf : error -> _ = function
     Format.fprintf ppf "constructor arity mistmatch: %s" name
   | `Constructor_name_duplicates name ->
     Format.fprintf ppf "constructor name duplicates in declaration of type %s" name
+  | `Binding_name_duplicates name ->
+    Format.fprintf ppf "Variable %s is bound several times in this matching" name
   | `InvalidFormatString fmt -> Format.fprintf ppf "\"%s\" is not a valid formatter" fmt
 ;;
 
@@ -1096,9 +1099,12 @@ let type_vbs ?(env = start_env) table flg h tl =
         ~init:(R.return [])
         ~f:(fun acc -> function
            | Parsetree.PVar name, _ ->
-             let* tv = fresh_var ~level:0 in
-             return ((name, tv) :: acc)
-           | _ -> assert false)
+             if List.exists ~f:(fun (n, _) -> String.equal n name) acc
+             then fail (`Binding_name_duplicates name)
+             else
+               let* tv = fresh_var ~level:0 in
+               return ((name, tv) :: acc)
+           | _ -> fail `Only_varibles_on_the_left_of_letrec)
         vbs
     in
     let env =

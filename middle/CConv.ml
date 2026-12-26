@@ -13,6 +13,18 @@ let log fmt =
 
 let failwiths fmt = Format.kasprintf failwith fmt
 
+type error =
+  [ `Binding_name_duplicates of string
+  | `Only_varibles_on_the_left_of_letrec
+  ]
+
+let pp_error ppf : error -> _ = function
+  | `Binding_name_duplicates name ->
+    Format.fprintf ppf "Variable %s is bound several times in this matching" name
+  | `Only_varibles_on_the_left_of_letrec ->
+    Format.fprintf ppf "Only variables are allowed as left-hand side of `let rec'"
+;;
+
 module String_set = struct
   include Set.Make (String)
 
@@ -25,6 +37,18 @@ module String_set = struct
 end
 
 module SS = String_set
+
+let check_group vbs : (unit, error) Result.t =
+  let rec loop seen = function
+    | [] -> Ok ()
+    | (Parsetree.PVar name, _) :: rest ->
+      if SS.mem name seen
+      then Error (`Binding_name_duplicates name)
+      else loop (SS.add name seen) rest
+    | _ -> Error `Only_varibles_on_the_left_of_letrec
+  in
+  loop SS.empty vbs
+;;
 
 let simplify =
   let open Parsetree in
@@ -470,113 +494,120 @@ let value_binding ?(standart_globals = standart_globals) flg vb1 =
 let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
   (* Format.printf "%s: 1 + %d\n" __FUNCTION__ (List.length vbs); *)
   let _ : Frontend.Parsetree.value_binding = vb1 in
-  if flg = Parsetree.Recursive
-  then (
-    let all_vbs = vb1 :: vbs in
-    let bad_names =
-      List.fold_left
-        (fun acc -> function
-           | Parsetree.PVar name, _ -> SS.add name acc
-           | _ -> acc)
-        SS.empty
-        all_vbs
-    in
-    (* let () = Format.printf "bad names: @[%a@]\n%!" SS.pp bad_names in *)
-    (* Format.printf "All_vbs: @[%a@]\n" Pprint.value_bindings all_vbs; *)
-    let globals = SS.union bad_names standart_globals in
-    let rec_vbs, other_vbs =
-      List.fold_left
-        (fun (acc_vb, acc_other) vb ->
-           let vb, vbs = helper_vb1 ~standart_globals:globals flg vb in
-           (* Printf.printf "helper_vb1 returned:\n";
+  let all_vbs = vb1 :: vbs in
+  match check_group all_vbs with
+  | Error _ as e -> e
+  | Ok () ->
+    if flg = Parsetree.Recursive
+    then (
+      let bad_names =
+        List.fold_left
+          (fun acc -> function
+             | Parsetree.PVar name, _ -> SS.add name acc
+             | _ -> acc)
+          SS.empty
+          all_vbs
+      in
+      (* let () = Format.printf "bad names: @[%a@]\n%!" SS.pp bad_names in *)
+      (* Format.printf "All_vbs: @[%a@]\n" Pprint.value_bindings all_vbs; *)
+      let globals = SS.union bad_names standart_globals in
+      let rec_vbs, other_vbs =
+        List.fold_left
+          (fun (acc_vb, acc_other) vb ->
+             let vb, vbs = helper_vb1 ~standart_globals:globals flg vb in
+             (* Printf.printf "helper_vb1 returned:\n";
            List.iteri
              (fun i vb -> Format.printf "@[%i : %a@]@," i Pprint.value_bindings [ vb ])
              (vb :: vbs);
            Printf.printf "\n"; *)
-           vb :: acc_vb, vbs :: acc_other)
-        ([], [])
-        all_vbs
-    in
-    (* List.rev_map (fun vb -> Parsetree.Pstr_value (vb, [])) (List.concat other_vbs)
+             vb :: acc_vb, vbs :: acc_other)
+          ([], [])
+          all_vbs
+      in
+      (* List.rev_map (fun vb -> Parsetree.Pstr_value (vb, [])) (List.concat other_vbs)
     @ [ Parsetree.pstr_value_of_vbs rec_vbs ] *)
-    let all_lifted = List.concat other_vbs in
-    (* Compute the set of names that must stay in the recursive group.
+      let all_lifted = List.concat other_vbs in
+      (* Compute the set of names that must stay in the recursive group.
        A lifted lambda must stay if it references any name in the group
        (original mutual names OR another lifted lambda that also stays). *)
-    let in_group =
-      let lifted_arr = Array.of_list all_lifted in
-      let n = Array.length lifted_arr in
-      let names_arr =
-        Array.map
-          (function
-            | _, (Parsetree.PVar nm, _) -> nm
-            | _ -> "")
-          lifted_arr
-      in
-      let exprs_arr = Array.map (fun (_, (_, e)) -> e) lifted_arr in
-      let stay = Array.make n false in
-      let name_to_idx = Hashtbl.create n in
-      for i = 0 to n - 1 do
-        if names_arr.(i) <> "" then Hashtbl.replace name_to_idx names_arr.(i) i
-      done;
-      let rec fixpoint () =
-        let changed = ref false in
+      let in_group =
+        let lifted_arr = Array.of_list all_lifted in
+        let n = Array.length lifted_arr in
+        let names_arr =
+          Array.map
+            (function
+              | _, (Parsetree.PVar nm, _) -> nm
+              | _ -> "")
+            lifted_arr
+        in
+        let exprs_arr = Array.map (fun (_, (_, e)) -> e) lifted_arr in
+        let stay = Array.make n false in
+        let name_to_idx = Hashtbl.create n in
         for i = 0 to n - 1 do
-          if not stay.(i)
-          then (
-            let refs_group =
-              does_use_bad_names bad_names exprs_arr.(i)
-              || let exception Found in
-                 let iter =
-                   { Parsetree.default_mapper with
-                     evar =
-                       (fun _ name ->
-                         match Hashtbl.find_opt name_to_idx name with
-                         | Some j when stay.(j) -> raise Found
-                         | _ -> EVar name)
-                   }
-                 in
-                 try
-                   let _ = iter.expr iter exprs_arr.(i) in
-                   false
-                 with
-                 | Found -> true
-            in
-            if refs_group
-            then (
-              stay.(i) <- true;
-              changed := true))
+          if names_arr.(i) <> "" then Hashtbl.replace name_to_idx names_arr.(i) i
         done;
-        !changed
+        let rec fixpoint () =
+          let changed = ref false in
+          for i = 0 to n - 1 do
+            if not stay.(i)
+            then (
+              let refs_group =
+                does_use_bad_names bad_names exprs_arr.(i)
+                || let exception Found in
+                   let iter =
+                     { Parsetree.default_mapper with
+                       evar =
+                         (fun _ name ->
+                           match Hashtbl.find_opt name_to_idx name with
+                           | Some j when stay.(j) -> raise Found
+                           | _ -> EVar name)
+                     }
+                   in
+                   try
+                     let _ = iter.expr iter exprs_arr.(i) in
+                     false
+                   with
+                   | Found -> true
+              in
+              if refs_group
+              then (
+                stay.(i) <- true;
+                changed := true))
+          done;
+          !changed
+        in
+        let () =
+          while fixpoint () do
+            ()
+          done
+        in
+        SS.union
+          bad_names
+          (SS.of_list
+             (List.init n (fun i -> i)
+              |> List.filter (fun i -> stay.(i))
+              |> List.map (fun i -> names_arr.(i))))
       in
-      let () =
-        while fixpoint () do
-          ()
-        done
+      let rec_vbs, other_vbs =
+        List.fold_left
+          (fun (acc_vb, acc_other) (flg, ((p, e) as vb)) ->
+             if does_use_bad_names in_group e
+             then (flg, vb) :: acc_vb, acc_other
+             else acc_vb, (flg, vb) :: acc_other)
+          (List.rev rec_vbs, [])
+          all_lifted
       in
-      SS.union
-        bad_names
-        (SS.of_list
-           (List.init n (fun i -> i)
-            |> List.filter (fun i -> stay.(i))
-            |> List.map (fun i -> names_arr.(i))))
-    in
-    let rec_vbs, other_vbs =
-      List.fold_left
-        (fun (acc_vb, acc_other) (flg, ((p, e) as vb)) ->
-           if does_use_bad_names in_group e
-           then (flg, vb) :: acc_vb, acc_other
-           else acc_vb, (flg, vb) :: acc_other)
-        (List.rev rec_vbs, [])
-        all_lifted
-    in
-    if Base.List.is_empty other_vbs
-    then [ Parsetree.pstr_value_of_vbs flg (List.map snd rec_vbs) ]
-    else
-      List.map (fun (flg, vb) -> Parsetree.Pstr_value (flg, vb, [])) other_vbs
-      @ [ Parsetree.pstr_value_of_vbs flg (List.map snd rec_vbs) ])
-  (* failwiths "not implemented %s %d" __FUNCTION__ __LINE__ *)
-  else failwiths "not implemented: non-recurusve letrec.  %s %d" __FUNCTION__ __LINE__
+      match check_group (List.map snd rec_vbs) with
+      | Error _ as e -> e
+      | Ok () ->
+        if Base.List.is_empty other_vbs
+        then Ok [ Parsetree.pstr_value_of_vbs flg (List.map snd rec_vbs) ]
+        else
+          Ok
+            (List.map (fun (flg, vb) -> Parsetree.Pstr_value (flg, vb, [])) other_vbs
+             @ [ Parsetree.pstr_value_of_vbs flg (List.map snd rec_vbs) ]))
+    (* failwiths "not implemented %s %d" __FUNCTION__ __LINE__ *)
+    else failwiths "not implemented: non-recurusve letrec.  %s %d" __FUNCTION__ __LINE__
 ;;
 
 let mk_vb1 flg vb = Parsetree.Pstr_value (flg, vb, [])
@@ -591,38 +622,39 @@ let structure_item ?(standart_globals = standart_globals) = function
 ;;
 
 let structure ?(standart_globals = standart_globals) stru =
-  let init = standart_globals, [] in
-  Stdlib.ListLabels.fold_left
-    (stru : Parsetree.structure)
-    ~init
-    ~f:(fun (glob, ans) stru ->
-      log "%s %d" "Processing structure item" __LINE__;
-      match stru with
-      | Parsetree.Pstr_value (flg, stru, []) ->
-        let new_strus = value_binding ~standart_globals:glob flg stru in
-        log "new strus length = %d" (List.length new_strus);
-        let new_glob =
-          ListLabels.fold_left ~init:glob new_strus ~f:(fun acc -> function
-            | _, (Parsetree.PVar s, _) -> String_set.add s acc
-            | _, (PTuple _, _) ->
-              (* TODO(Kakadu): add other names too *)
-              acc
-            | _, (Parsetree.(PAny | PUnit), _) -> acc
-            | _, vb ->
-              Format.eprintf "@[%a@]\n%!" Parsetree.pp_value_binding vb;
-              failwiths "not implemented %s %d" __FILE__ __LINE__)
-        in
-        new_glob, List.append ans (List.map (fun (_, vb) -> mk_vb1 flg vb) new_strus)
-      | Parsetree.Pstr_value (flg, vb1, vbs) ->
-        let new_strus = value_bindings ~standart_globals:glob flg vb1 vbs in
-        let new_glob =
-          ListLabels.fold_left ~init:glob new_strus ~f:(fun acc -> function
-            | Parsetree.Pstr_value (_, (Parsetree.PVar s, _), []) -> String_set.add s acc
-            | Parsetree.Pstr_value (_, (Parsetree.PVar s, _), _) -> String_set.add s acc
-            | Parsetree.Pstr_value (_, _, _) -> acc
-            | Parsetree.Pstr_type _ -> acc)
-        in
-        new_glob, List.append ans new_strus
-      | Parsetree.Pstr_type _ as td -> glob, List.append ans [ td ])
-  |> snd
+  let rec loop glob ans = function
+    | [] -> Ok ans
+    | Parsetree.Pstr_value (flg, stru, []) :: rest ->
+      let new_strus = value_binding ~standart_globals:glob flg stru in
+      log "new strus length = %d" (List.length new_strus);
+      let new_glob =
+        ListLabels.fold_left ~init:glob new_strus ~f:(fun acc -> function
+          | _, (Parsetree.PVar s, _) -> String_set.add s acc
+          | _, (PTuple _, _) ->
+            (* TODO(Kakadu): add other names too *)
+            acc
+          | _, (Parsetree.(PAny | PUnit), _) -> acc
+          | _, vb ->
+            Format.eprintf "@[%a@]\n%!" Parsetree.pp_value_binding vb;
+            failwiths "not implemented %s %d" __FILE__ __LINE__)
+      in
+      loop
+        new_glob
+        (List.append ans (List.map (fun (_, vb) -> mk_vb1 flg vb) new_strus))
+        rest
+    | Parsetree.Pstr_value (flg, vb1, vbs) :: rest ->
+      (match value_bindings ~standart_globals:glob flg vb1 vbs with
+       | Error _ as e -> e
+       | Ok new_strus ->
+         let new_glob =
+           ListLabels.fold_left ~init:glob new_strus ~f:(fun acc -> function
+             | Parsetree.Pstr_value (_, (Parsetree.PVar s, _), []) -> String_set.add s acc
+             | Parsetree.Pstr_value (_, (Parsetree.PVar s, _), _) -> String_set.add s acc
+             | Parsetree.Pstr_value (_, _, _) -> acc
+             | Parsetree.Pstr_type _ -> acc)
+         in
+         loop new_glob (List.append ans new_strus) rest)
+    | (Parsetree.Pstr_type _ as td) :: rest -> loop glob (List.append ans [ td ]) rest
+  in
+  loop standart_globals [] stru
 ;;

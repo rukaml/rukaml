@@ -11,6 +11,13 @@ open Frontend
 val free_vars_of_expr : Parsetree.expr -> String_set.t
 val standart_globals : String_set.t
 
+type error =
+  [ `Binding_name_duplicates of string
+  | `Only_varibles_on_the_left_of_letrec
+  ]
+
+val pp_error : Format.formatter -> error -> unit
+
 (** Closure conversion. *)
 
 val value_binding
@@ -24,7 +31,7 @@ val value_bindings
   -> Parsetree.rec_flag
   -> Parsetree.value_binding
   -> Parsetree.value_binding list
-  -> Parsetree.structure_item list
+  -> (Parsetree.structure_item list, error) Result.t
 
 val structure_item
   :  ?standart_globals:String_set.t
@@ -34,4 +41,4 @@ val structure_item
 val structure
   :  ?standart_globals:String_set.t
   -> Parsetree.structure
-  -> Parsetree.structure
+  -> (Parsetree.structure, error) Result.t

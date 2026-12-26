@@ -12,6 +12,7 @@ type error =
   | `Unbound_type of string
   | `Constructor_arity_mismatch of string
   | `Constructor_name_duplicates of string
+  | `Binding_name_duplicates of string
   | `InvalidFormatString of string
   ]
 

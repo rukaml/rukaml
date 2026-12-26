@@ -47,15 +47,17 @@ let on_structure ?(verbose = false) ?(standart_globals = standart_globals) input
   match Parsing.parse_structure input with
   | Error (`Parse_error msg) -> Format.eprintf "Parse error: %s\n" msg
   | Ok ast ->
-    let rez = structure ~standart_globals ast in
-    Format.printf
-      "@[%a@]\n\t~~[%d value bindings]~~>\n@[<v>%a@]\n"
-      Pprint.pp_stru
-      ast
-      (List.length rez)
-      Pprint.pp_stru
-      rez;
-    set_logging false
+    (match structure ~standart_globals ast with
+     | Error err -> Format.eprintf "CConv error: %a\n" pp_error err
+     | Ok rez ->
+       Format.printf
+         "@[%a@]\n\t~~[%d value bindings]~~>\n@[<v>%a@]\n"
+         Pprint.pp_stru
+         ast
+         (List.length rez)
+         Pprint.pp_stru
+         rez;
+       set_logging false)
 ;;
 
 let%expect_test " " =

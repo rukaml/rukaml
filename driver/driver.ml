@@ -104,23 +104,30 @@ module Compiler = struct
            | Pstr_type _ -> acc)
         init
     in
-    let f (globals, acc) = function
-      | Parsetree.Pstr_value (flg, vb, []) ->
-        let stru = CConv.value_binding ~standart_globals:globals flg vb in
-        let globals = collect_globals ~init:globals (List.map snd stru) in
-        ( globals
-        , List.append
-            acc
-            (List.map (fun (flg, vb) -> Parsetree.Pstr_value (flg, vb, [])) stru) )
-      | Pstr_value (flg, vb1, vbs) ->
-        let stru = CConv.value_bindings ~standart_globals:globals flg vb1 vbs in
-        let globals = collect_globals_in_stru ~init:globals stru in
-        globals, List.append acc stru
-      | Parsetree.Pstr_type _ as td -> globals, List.append acc [ td ]
+    let f = function
+      | Error _ as e -> fun _ -> e
+      | Ok (globals, acc) ->
+        (function
+          | Parsetree.Pstr_value (flg, vb, []) ->
+            let stru = CConv.value_binding ~standart_globals:globals flg vb in
+            let globals = collect_globals ~init:globals (List.map snd stru) in
+            Ok
+              ( globals
+              , List.append
+                  acc
+                  (List.map (fun (flg, vb) -> Parsetree.Pstr_value (flg, vb, [])) stru) )
+          | Pstr_value (flg, vb1, vbs) ->
+            (match CConv.value_bindings ~standart_globals:globals flg vb1 vbs with
+             | Error _ as e -> e
+             | Ok stru ->
+               let globals = collect_globals_in_stru ~init:globals stru in
+               Ok (globals, List.append acc stru))
+          | Parsetree.Pstr_type _ as td -> Ok (globals, List.append acc [ td ]))
     in
     fun (Parsetree stru) ->
-      let _, stru = ListLabels.fold_left stru ~init:(CConv.standart_globals, []) ~f in
-      k (Parsetree stru)
+      match ListLabels.fold_left stru ~init:(Ok (CConv.standart_globals, [])) ~f with
+      | Ok (_, stru) -> k (Parsetree stru)
+      | Error err -> error "cconv error: %a" CConv.pp_error err
   ;;
 
   (** Infer parsetree to typedtree *)
