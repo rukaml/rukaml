@@ -531,62 +531,45 @@ let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
        A lifted lambda must stay if it references any name in the group
        (original mutual names OR another lifted lambda that also stays). *)
       let in_group =
-        let lifted_arr = Array.of_list all_lifted in
-        let n = Array.length lifted_arr in
-        let names_arr =
-          Array.map
+        let names =
+          List.map
             (function
               | _, (Parsetree.PVar nm, _) -> nm
               | _ -> "")
-            lifted_arr
+            all_lifted
         in
-        let exprs_arr = Array.map (fun (_, (_, e)) -> e) lifted_arr in
-        let stay = Array.make n false in
-        let name_to_idx = Hashtbl.create n in
-        for i = 0 to n - 1 do
-          if names_arr.(i) <> "" then Hashtbl.replace name_to_idx names_arr.(i) i
-        done;
-        let rec fixpoint () =
-          let changed = ref false in
-          for i = 0 to n - 1 do
-            if not stay.(i)
-            then (
-              let refs_group =
-                does_use_bad_names bad_names exprs_arr.(i)
-                || let exception Found in
-                   let iter =
-                     { Parsetree.default_mapper with
-                       evar =
-                         (fun _ name ->
-                           match Hashtbl.find_opt name_to_idx name with
-                           | Some j when stay.(j) -> raise Found
-                           | _ -> EVar name)
-                     }
-                   in
-                   try
-                     let _ = iter.expr iter exprs_arr.(i) in
-                     false
-                   with
-                   | Found -> true
-              in
-              if refs_group
-              then (
-                stay.(i) <- true;
-                changed := true))
-          done;
-          !changed
+        let exprs = List.map (fun (_, (_, e)) -> e) all_lifted in
+        let index_of name = List.assoc_opt name (List.mapi (fun i n -> n, i) names) in
+        let refs_group stay i =
+          does_use_bad_names bad_names (List.nth exprs i)
+          || let exception Found in
+             let iter =
+               { Parsetree.default_mapper with
+                 evar =
+                   (fun _ name ->
+                     match index_of name with
+                     | Some j when List.mem j stay -> raise Found
+                     | _ -> EVar name)
+               }
+             in
+             try
+               let _ = iter.expr iter (List.nth exprs i) in
+               false
+             with
+             | Found -> true
         in
-        let () =
-          while fixpoint () do
-            ()
-          done
+        let rec fixpoint stay =
+          let newly =
+            List.mapi (fun i _ -> i) exprs
+            |> List.filter (fun i -> (not (List.mem i stay)) && refs_group stay i)
+          in
+          match newly with
+          | [] -> stay
+          | _ -> fixpoint (stay @ newly)
         in
         SS.union
           bad_names
-          (SS.of_list
-             (List.init n (fun i -> i)
-              |> List.filter (fun i -> stay.(i))
-              |> List.map (fun i -> names_arr.(i))))
+          (SS.of_list (List.map (fun i -> List.nth names i) (fixpoint [])))
       in
       let rec_vbs, other_vbs =
         List.fold_left
