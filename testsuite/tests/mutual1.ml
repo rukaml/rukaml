@@ -1,6 +1,6 @@
 (*
 test
-  (targets (rv64 promote))
+  (targets (rv64 promote) rv32 amd64)
   (run
     (stdout
       "even 10: true"
