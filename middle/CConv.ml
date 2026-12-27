@@ -236,6 +236,23 @@ let classify standart_globals patterns expr =
   if SS.cardinal vars = 0 then None else Some vars
 ;;
 
+let%test_module "classify" =
+  (module struct
+    let pp_classify ppf = function
+      | None -> Format.fprintf ppf "None"
+      | Some vars -> Format.fprintf ppf "Some %a" SS.pp vars
+    ;;
+
+    let%expect_test "only bound vars and standard globals" =
+      let open Parsetree in
+      (* x + 1, with x bound by the pattern and + a standard global *)
+      let expr = EApp (EApp (EVar "+", EVar "x"), EConst (PConst_int 1)) in
+      Format.printf "%a\n%!" pp_classify (classify standart_globals [ PVar "x" ] expr);
+      [%expect {| None |}]
+    ;;
+  end)
+;;
+
 type rec_vb = Parsetree.rec_flag * Parsetree.value_binding
 
 let helper_vb1 ?(standart_globals = standart_globals)
