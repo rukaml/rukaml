@@ -5,7 +5,6 @@ open Base
 module Format = Stdlib.Format (* silencing a warning *)
 
 let use_logging = false
-(* let use_logging = true *)
 
 let log fmt =
   if use_logging
@@ -27,6 +26,7 @@ type error =
   | `Unbound_type of string
   | `Constructor_arity_mismatch of string
   | `Constructor_name_duplicates of string
+  | `Binding_name_duplicates of string
   | `InvalidFormatString of string
   ]
 
@@ -49,6 +49,8 @@ let pp_error ppf : error -> _ = function
     Format.fprintf ppf "constructor arity mistmatch: %s" name
   | `Constructor_name_duplicates name ->
     Format.fprintf ppf "constructor name duplicates in declaration of type %s" name
+  | `Binding_name_duplicates name ->
+    Format.fprintf ppf "Variable %s is bound several times in this matching" name
   | `InvalidFormatString fmt -> Format.fprintf ppf "\"%s\" is not a valid formatter" fmt
 ;;
 
@@ -61,7 +63,7 @@ module R : sig
   val return : 'a -> 'a t
   val fail : error -> 'a t
 
-  include Monad.Infix with type 'a t := 'a t
+  include Base.Monad.Infix with type 'a t := 'a t
 
   module Syntax : sig
     val ( let* ) : 'a t -> ('a -> 'b t) -> 'b t
@@ -94,8 +96,8 @@ end = struct
     | Ok a -> f a last
   ;;
 
-  let fail e st = st, Result.fail e
-  let return x last = last, Result.return x
+  let fail e st = st, Base.Result.fail e
+  let return x last = last, Base.Result.return x
   let bind x ~f = x >>= f
 
   let ( >>| ) : 'a 'b. 'a t -> ('a -> 'b) -> 'b t =
@@ -129,6 +131,16 @@ end = struct
     | h :: tl ->
       let* acc = init in
       list_foldm ~f ~init:(f acc h) tl
+  ;;
+
+  let rec list_mapm ~f xs =
+    let open Syntax in
+    match xs with
+    | [] -> return []
+    | h :: tl ->
+      let* h = f h in
+      let* tl = list_mapm ~f tl in
+      return (h :: tl)
   ;;
 end
 
@@ -169,9 +181,9 @@ end = struct
 
   let empty = []
   let singleton k v = [ k, v ]
-  let find_exn k xs = List.Assoc.find_exn xs k ~equal:Int.equal
-  let find k xs = List.Assoc.find xs k ~equal:Int.equal
-  let remove xs k = List.Assoc.remove xs k ~equal:Int.equal
+  let find_exn k xs = Base.List.Assoc.find_exn xs k ~equal:Int.equal
+  let find k xs = Base.List.Assoc.find xs k ~equal:Int.equal
+  let remove xs k = Base.List.Assoc.remove xs k ~equal:Int.equal
 
   let apply s =
     let rec helper typ =
@@ -1049,7 +1061,7 @@ let w e =
   |> Result.map_error ~f:(function #error as x -> x)
 ;;
 
-let vb ?(env = start_env) table (flg, pat, body) : (_, [> error ]) Result.t =
+let vb ?(env = start_env) table flg (pat, body) : (_, [> error ]) Result.t =
   let level = -1 in
   let comp =
     match flg, pat with
@@ -1077,6 +1089,65 @@ let vb ?(env = start_env) table (flg, pat, body) : (_, [> error ]) Result.t =
     in
     env, vb)
   |> Result.map_error ~f:(function #error as x -> x)
+;;
+
+let type_vbs ?(env = start_env) table flg h tl =
+  let helper vbs =
+    let open R.Syntax in
+    let* answers =
+      R.list_foldm
+        ~init:(R.return [])
+        ~f:(fun acc -> function
+           | Parsetree.PVar name, _ ->
+             if List.exists ~f:(fun (n, _) -> String.equal n name) acc
+             then fail (`Binding_name_duplicates name)
+             else
+               let* tv = fresh_var ~level:0 in
+               return ((name, tv) :: acc)
+           | _ -> fail `Only_varibles_on_the_left_of_letrec)
+        vbs
+    in
+    let env =
+      List.fold_left
+        ~f:(fun env (name, ty) -> Type_env.extend_string name (S (Var_set.empty, ty)) env)
+        ~init:env
+        answers
+    in
+    R.list_foldm
+      vbs
+      ~init:(R.return (env, []))
+      ~f:(fun (env, xs) -> function
+        | Parsetree.PVar name, body ->
+          let* ty, tbody = infer env table body in
+          let tv = List.Assoc.find_exn answers ~equal:String.equal name in
+          let* () = unify table tv ty in
+          return (env, (ty, Tpat_var (Type_env.ident_of_string name env), tbody) :: xs)
+        | _ -> fail `Only_varibles_on_the_left_of_letrec)
+  in
+  match tl with
+  | [] ->
+    let ( let* ) = Result.( >>= ) in
+    let* env, typed_vb = vb ~env table flg h in
+    Result.return (env, Tstr_value typed_vb)
+  | _ ->
+    helper (h :: tl)
+    |> run
+    |> Result.map ~f:(fun (env, tvbs) ->
+      let env, vbs =
+        List.fold_map (List.rev tvbs) ~init:env ~f:(fun env (ty, tpat, tbody) ->
+          let scheme = generalize ~level:(-1) ty in
+          let tvb = value_binding Recursive tpat tbody scheme in
+          let env =
+            match tpat with
+            | Typedtree.Tpat_var ident -> Type_env.extend_by_ident ident scheme env
+            | _ -> env
+          in
+          env, tvb)
+      in
+      match vbs with
+      | [] -> assert false
+      | h :: tl -> env, Typedtree.Tstr_values (Recursive, h, tl))
+    |> Result.map_error ~f:(function #error as x -> x)
 ;;
 
 let ( <*> ) mf mx = mf >>= fun f -> mx >>= fun x -> return (f x)
@@ -1220,13 +1291,12 @@ let structure_item ?(env = start_env) table pstru_item =
   let ( let* ) = Result.( >>= ) in
   let return = Result.return in
   match pstru_item with
-  | Parsetree.Pstr_value item ->
-    let* env, typed_vb = vb ~env table item in
-    return (env, Tstr_value typed_vb)
+  | Parsetree.Pstr_value (flg, h, tl) -> type_vbs ~env table flg h tl
   | Parsetree.Pstr_type (item, []) ->
     let* env, stru_item = td ~env item in
     return (env, Tstr_type stru_item)
-  | _ -> failwith "not implemented: \"and\" chain of type declarations"
+  | Parsetree.Pstr_type (_, _ :: _) ->
+    failwith "not implemented: 'and' chain of type declarations"
 ;;
 
 let structure ?(env = start_env) table stru =

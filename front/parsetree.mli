@@ -43,7 +43,7 @@ type expr =
 
 and 'a list1 = 'a * 'a list [@@deriving show { with_path = false }]
 
-type value_binding = rec_flag * pattern * expr [@@deriving show { with_path = false }]
+type value_binding = pattern * expr [@@deriving show { with_path = false }]
 
 type type_declaration =
   { pty_params : string list (** ['a] is param in [type 'a list = ...]  *)
@@ -67,7 +67,7 @@ and core_type =
 [@@deriving show { with_path = false }]
 
 type structure_item =
-  | Pstr_value of value_binding (** [ let x = ... ] *)
+  | Pstr_value of rec_flag * value_binding * value_binding list (** [ let x = ... ] *)
   | Pstr_type of type_declaration list1 (** [ type x = ... ] *)
 [@@deriving show { with_path = false }]
 
@@ -115,3 +115,20 @@ val pnil : pattern
 val enil : expr
 val pcons : pattern -> pattern -> pattern
 val econs : expr -> expr -> expr
+val pstr_value_of_vbs : rec_flag -> value_binding list -> structure_item
+
+type expr_mapper =
+  { earray : expr_mapper -> expr list -> expr
+  ; econst : expr_mapper -> const -> expr
+  ; evar : expr_mapper -> string -> expr
+  ; eif : expr_mapper -> expr -> expr -> expr -> expr
+  ; elam : expr_mapper -> pattern -> expr -> expr
+  ; eapp : expr_mapper -> expr -> expr -> expr
+  ; etuple : expr_mapper -> expr -> expr -> expr list -> expr
+  ; elet : expr_mapper -> rec_flag -> pattern -> expr -> expr -> expr
+  ; econstruct : expr_mapper -> string -> expr list -> expr
+  ; ematch : expr_mapper -> expr -> (pattern * expr) list1 -> expr
+  ; expr : expr_mapper -> expr -> expr
+  }
+
+val default_mapper : expr_mapper

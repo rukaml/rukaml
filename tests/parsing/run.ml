@@ -61,7 +61,10 @@ let () =
    | E -> run_single Parsing.(pack.expr pack) Pprint.pp_expr Format.pp_print_string
    | Eprio -> run_single Parsing.(pack.prio pack) Pprint.pp_expr Format.pp_print_string
    | VB ->
-     run_single Parsing.(value_binding) Pprint.pp_value_binding Format.pp_print_string
+     run_single
+       Parsing.(value_binding)
+       (fun ppf (flg, pat, expr) -> Pprint.pp_value_binding flg ppf (pat, expr))
+       Format.pp_print_string
    | Pat -> run_single Parsing.pattern Pprint.pp_pattern pp_print_string
    | CoreType -> run_single Parsing.core_type Pprint.pp_core_type Format.pp_print_string
    | Stru -> run_single Parsing.structure Pprint.structure Format.pp_print_string)

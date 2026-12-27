@@ -13,6 +13,18 @@ let log fmt =
 
 let failwiths fmt = Format.kasprintf failwith fmt
 
+type error =
+  [ `Binding_name_duplicates of string
+  | `Only_varibles_on_the_left_of_letrec
+  ]
+
+let pp_error ppf : error -> _ = function
+  | `Binding_name_duplicates name ->
+    Format.fprintf ppf "Variable %s is bound several times in this matching" name
+  | `Only_varibles_on_the_left_of_letrec ->
+    Format.fprintf ppf "Only variables are allowed as left-hand side of `let rec'"
+;;
+
 module String_set = struct
   include Set.Make (String)
 
@@ -26,9 +38,22 @@ end
 
 module SS = String_set
 
+let check_group vbs : (unit, error) Result.t =
+  let rec loop seen = function
+    | [] -> Ok ()
+    | (Parsetree.PVar name, _) :: rest ->
+      if SS.mem name seen
+      then Error (`Binding_name_duplicates name)
+      else loop (SS.add name seen) rest
+    | _ -> Error `Only_varibles_on_the_left_of_letrec
+  in
+  loop SS.empty vbs
+;;
+
 let simplify =
   let open Parsetree in
   let rec helper = function
+    (* (fun x -> (fun a -> B) x) ~~> (fun a -> B) *)
     | ELam (PVar x, EApp ((ELam (_, _) as func), EVar y)) when x = y -> helper func
     | ELam (p, body) -> ELam (p, helper body)
     | (EVar _ as e) | (EConst _ as e) -> e
@@ -45,11 +70,11 @@ let simplify =
   helper
 ;;
 
-let simplify_vb (flg, pat, rhs) = flg, pat, simplify rhs
+let simplify_vb (pat, rhs) = pat, simplify rhs
 
 let%expect_test " " =
-  let ast = Parsing.parse_vb_exn "let ter loop = (fun n -> loop n 0) loop" in
-  Format.printf "%a\n%!" Pprint.pp_value_binding (simplify_vb ast);
+  let _, p, e = Parsing.parse1_vb_exn "let ter loop = (fun n -> loop n 0) loop" in
+  Format.printf "%a\n%!" (Pprint.pp_value_binding NonRecursive) (simplify_vb (p, e));
   [%expect {| let ter n = loop n 0 |}]
 ;;
 
@@ -150,6 +175,20 @@ let%expect_test " " =
   [%expect {|{set| a, |set} |}]
 ;;
 
+let does_use_bad_names set expr =
+  let exception Found in
+  let iterator =
+    { Parsetree.default_mapper with
+      evar = (fun _ name -> if String_set.mem name set then raise Found else EVar name)
+    }
+  in
+  try
+    let _ : Parsetree.expr = iterator.expr iterator expr in
+    false
+  with
+  | Found -> true
+;;
+
 let sugarize_let = Parsetree.group_lams
 
 let gensym =
@@ -192,13 +231,24 @@ let classify standart_globals patterns expr =
   if SS.cardinal vars = 0 then None else Some vars
 ;;
 
-let conv ?(standart_globals = standart_globals)
-  : Parsetree.value_binding -> Parsetree.value_binding list
+type rec_vb = Parsetree.rec_flag * Parsetree.value_binding
+
+let helper_vb1 ?(standart_globals = standart_globals)
+  :  Parsetree.rec_flag
+  -> Parsetree.value_binding
+  -> rec_vb * rec_vb list
+  (* TODO: ideally we return taret value binding and list of value bindingd list,
+  because nested function could be mutually-recursive.
+  At the moment nested let rec is not parsed. *)
   =
   let open Parsetree in
+  let is_abstraction = function
+    | ELam _ -> true
+    | _ -> false
+  in
   (* TODO(Kakadu): don't know if monads are needed here *)
   let open Monads.Store in
-  let save : value_binding -> (value_binding list, unit) t =
+  let save : rec_vb -> (rec_vb list, unit) t =
     fun x ->
     let* old = get in
     put (x :: old)
@@ -229,11 +279,7 @@ let conv ?(standart_globals = standart_globals)
       let fields, rhs, wher = rename_many ~prefix (isrec, fields, rhs, wher) in
       PConstruct (constr, fields), rhs, wher
   in
-  let is_abstraction = function
-    | ELam _ -> true
-    | _ -> false
-  in
-  let rec helper globals : Parsetree.expr -> (value_binding list, expr) t =
+  let rec helper globals : Parsetree.expr -> ((rec_flag * value_binding) list, expr) t =
     fun root_expr ->
     log "Calling helper on @[%a@] and @[%a@]" SS.pp globals Pprint.pp_expr root_expr;
     match root_expr with
@@ -263,7 +309,7 @@ let conv ?(standart_globals = standart_globals)
                 ()
             in
             let* rhs = helper (SS.union (vars_from_patterns arg_pats) globals) rhs in
-            let* () = save (NonRecursive, PVar new_f, elams arg_pats rhs) in
+            let* () = save (NonRecursive, (PVar new_f, elams arg_pats rhs)) in
             return (EVar new_f)
           | Some extra ->
             log "Some %d, %a" __LINE__ SS.pp extra;
@@ -280,7 +326,7 @@ let conv ?(standart_globals = standart_globals)
             let new_rhs =
               List.fold_left (fun acc x -> elam (PVar x) acc) (elams arg_pats rhs) es
             in
-            let* () = save (NonRecursive, PVar new_f, new_rhs) in
+            let* () = save (NonRecursive, (PVar new_f, new_rhs)) in
             let new_call = eapp (EVar new_f) (List.rev_map evar es) in
             return new_call)
          (* let* e = helper globals e in
@@ -332,7 +378,7 @@ let conv ?(standart_globals = standart_globals)
                   "__lifted_let"
                 (isrec, pat, rhs, body)
             in
-            let* () = save (isrec, pat, rhs) in
+            let* () = save (isrec, (pat, rhs)) in
             return body)
        | Some extra ->
          log "classify says Some %a" String_set.pp extra;
@@ -371,7 +417,7 @@ let conv ?(standart_globals = standart_globals)
          let* wher = helper (String_set.add name globals) wher in
          let prefix = "__lifted_let" in
          let pat, rhs, wher = rename_vars ~prefix (isrec, pat, rhs, wher) in
-         let* () = save (isrec, pat, rhs) in
+         let* () = save (isrec, (pat, rhs)) in
          return wher)
     | ELet (isrec, (PVar _name as pat), rhs, wher) ->
       assert (not (is_abstraction rhs));
@@ -417,58 +463,181 @@ let conv ?(standart_globals = standart_globals)
     in
     return (List.rev es)
   in
-  function
-  | is_rec, (PVar v as pat), root ->
-    log "%s %d, is_rec = %a, name = %S" __FUNCTION__ __LINE__ pp_rec_flag is_rec v;
-    let args, rhs = group_lams root in
-    let enriched_globals = standart_globals |> String_set.add v in
-    let saved, last_rhs = Monads.Store.run (helper enriched_globals rhs) [] in
-    List.rev_append saved [ is_rec, pat, elams args last_rhs ]
-    (* |> List.map simplify_vb *)
-  | is_rec, ((PTuple _ | PConstruct _) as pat), root ->
-    let saved, rhs =
-      Monads.Store.run
-        (helper (SS.union (vars_from_pattern pat) standart_globals) root)
-        []
-    in
-    List.rev_append saved [ is_rec, pat, rhs ] |> List.map simplify_vb
-  | is_rec, ((PUnit | PAny | PConst _) as pat), root ->
-    log "%s %d, is_rec = %a, discard pattern" __FUNCTION__ __LINE__ pp_rec_flag is_rec;
-    let saved, rhs = Monads.Store.run (helper standart_globals root) [] in
-    List.rev_append saved [ is_rec, pat, rhs ] |> List.map simplify_vb
+  let simplify_rec_vb (flg, x) = flg, simplify_vb x in
+  fun flg vb ->
+    match flg, vb with
+    | is_rec, ((PVar v as pat), root) ->
+      log "%s %d, is_rec = %a, name = %S" __FUNCTION__ __LINE__ pp_rec_flag is_rec v;
+      let args, rhs = group_lams root in
+      let enriched_globals = standart_globals |> String_set.add v in
+      let saved, last_rhs = Monads.Store.run (helper enriched_globals rhs) [] in
+      (is_rec, (pat, elams args last_rhs)), saved
+      (* |> List.map simplify_vb *)
+    | is_rec, (((PTuple _ | PConstruct _) as pat), root) ->
+      let saved, rhs =
+        Monads.Store.run
+          (helper (SS.union (vars_from_pattern pat) standart_globals) root)
+          []
+      in
+      simplify_rec_vb (is_rec, (pat, rhs)), List.map simplify_rec_vb saved
+    | is_rec, (((PUnit | PAny | PConst _) as pat), root) ->
+      log "%s %d, is_rec = %a, discard pattern" __FUNCTION__ __LINE__ pp_rec_flag is_rec;
+      let saved, rhs = Monads.Store.run (helper standart_globals root) [] in
+      simplify_rec_vb (is_rec, (pat, rhs)), List.map simplify_rec_vb saved
 ;;
 
-let value_binding = conv
+let value_binding ?(standart_globals = standart_globals) flg vb1 =
+  let vb1, vbs = helper_vb1 ~standart_globals flg vb1 in
+  List.rev vbs @ [ vb1 ]
+;;
+
+let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
+  (* Format.printf "%s: 1 + %d\n" __FUNCTION__ (List.length vbs); *)
+  let _ : Frontend.Parsetree.value_binding = vb1 in
+  let all_vbs = vb1 :: vbs in
+  match check_group all_vbs with
+  | Error _ as e -> e
+  | Ok () ->
+    if flg = Parsetree.Recursive
+    then (
+      let bad_names =
+        List.fold_left
+          (fun acc -> function
+             | Parsetree.PVar name, _ -> SS.add name acc
+             | _ -> acc)
+          SS.empty
+          all_vbs
+      in
+      (* let () = Format.printf "bad names: @[%a@]\n%!" SS.pp bad_names in *)
+      (* Format.printf "All_vbs: @[%a@]\n" Pprint.value_bindings all_vbs; *)
+      let globals = SS.union bad_names standart_globals in
+      let rec_vbs, other_vbs =
+        List.fold_left
+          (fun (acc_vb, acc_other) vb ->
+             let vb, vbs = helper_vb1 ~standart_globals:globals flg vb in
+             (* Printf.printf "helper_vb1 returned:\n";
+           List.iteri
+             (fun i vb -> Format.printf "@[%i : %a@]@," i Pprint.value_bindings [ vb ])
+             (vb :: vbs);
+           Printf.printf "\n"; *)
+             vb :: acc_vb, vbs :: acc_other)
+          ([], [])
+          all_vbs
+      in
+      (* List.rev_map (fun vb -> Parsetree.Pstr_value (vb, [])) (List.concat other_vbs)
+    @ [ Parsetree.pstr_value_of_vbs rec_vbs ] *)
+      let all_lifted = List.concat other_vbs in
+      (* Compute the set of names that must stay in the recursive group.
+       A lifted lambda must stay if it references any name in the group
+       (original mutual names OR another lifted lambda that also stays). *)
+      let in_group =
+        let names =
+          List.map
+            (function
+              | _, (Parsetree.PVar nm, _) -> nm
+              | _ -> "")
+            all_lifted
+        in
+        let exprs = List.map (fun (_, (_, e)) -> e) all_lifted in
+        let index_of name = List.assoc_opt name (List.mapi (fun i n -> n, i) names) in
+        let refs_group stay i =
+          does_use_bad_names bad_names (List.nth exprs i)
+          || let exception Found in
+             let iter =
+               { Parsetree.default_mapper with
+                 evar =
+                   (fun _ name ->
+                     match index_of name with
+                     | Some j when List.mem j stay -> raise Found
+                     | _ -> EVar name)
+               }
+             in
+             try
+               let _ = iter.expr iter (List.nth exprs i) in
+               false
+             with
+             | Found -> true
+        in
+        let rec fixpoint stay =
+          let newly =
+            List.mapi (fun i _ -> i) exprs
+            |> List.filter (fun i -> (not (List.mem i stay)) && refs_group stay i)
+          in
+          match newly with
+          | [] -> stay
+          | _ -> fixpoint (stay @ newly)
+        in
+        SS.union
+          bad_names
+          (SS.of_list (List.map (fun i -> List.nth names i) (fixpoint [])))
+      in
+      let rec_vbs, other_vbs =
+        List.fold_left
+          (fun (acc_vb, acc_other) (flg, ((p, e) as vb)) ->
+             if does_use_bad_names in_group e
+             then (flg, vb) :: acc_vb, acc_other
+             else acc_vb, (flg, vb) :: acc_other)
+          (List.rev rec_vbs, [])
+          all_lifted
+      in
+      match check_group (List.map snd rec_vbs) with
+      | Error _ as e -> e
+      | Ok () ->
+        if Base.List.is_empty other_vbs
+        then Ok [ Parsetree.pstr_value_of_vbs flg (List.map snd rec_vbs) ]
+        else
+          Ok
+            (List.map (fun (flg, vb) -> Parsetree.Pstr_value (flg, vb, [])) other_vbs
+             @ [ Parsetree.pstr_value_of_vbs flg (List.map snd rec_vbs) ]))
+    (* failwiths "not implemented %s %d" __FUNCTION__ __LINE__ *)
+    else failwiths "not implemented: non-recurusve letrec.  %s %d" __FUNCTION__ __LINE__
+;;
+
+let mk_vb1 flg vb = Parsetree.Pstr_value (flg, vb, [])
 
 let structure_item ?(standart_globals = standart_globals) = function
-  | Parsetree.Pstr_value (_ as vb) ->
-    conv ~standart_globals vb |> List.map (fun vb -> Parsetree.Pstr_value vb)
+  | Parsetree.Pstr_value (flg, vb, []) ->
+    let vb1, vb_other = helper_vb1 ~standart_globals flg vb in
+    List.map (fun (flg, vb) -> mk_vb1 flg vb) (vb_other @ [ vb1 ])
+    (* TODO: dynamic arrays *)
+  | Parsetree.Pstr_value _ -> failwiths "not implemented %s %d" __FILE__ __LINE__
   | Parsetree.Pstr_type _ as td -> [ td ]
 ;;
 
 let structure ?(standart_globals = standart_globals) stru =
-  let init = standart_globals, [] in
-  Stdlib.ListLabels.fold_left
-    (stru : Parsetree.structure)
-    ~init
-    ~f:(fun (glob, ans) stru ->
-      log "%s %d" "Processing structure item" __LINE__;
-      match stru with
-      | Parsetree.Pstr_value stru ->
-        let new_strus = conv ~standart_globals:glob stru in
-        log "new strus length = %d" (List.length new_strus);
-        let new_glob =
-          ListLabels.fold_left ~init:glob new_strus ~f:(fun acc -> function
-            | _, Parsetree.PVar s, _ -> String_set.add s acc
-            | _, PTuple _, _ ->
-              (* TODO(Kakadu): add other names too *)
-              acc
-            | _, Parsetree.(PAny | PUnit), _ -> acc
-            | vb ->
-              Format.eprintf "@[%a@]\n%!" Parsetree.pp_value_binding vb;
-              failwiths "not implemented %s %d" __FILE__ __LINE__)
-        in
-        new_glob, List.append ans (List.map (fun vb -> Parsetree.Pstr_value vb) new_strus)
-      | Parsetree.Pstr_type _ as td -> glob, List.append ans [ td ])
-  |> snd
+  let rec loop glob ans = function
+    | [] -> Ok ans
+    | Parsetree.Pstr_value (flg, stru, []) :: rest ->
+      let new_strus = value_binding ~standart_globals:glob flg stru in
+      log "new strus length = %d" (List.length new_strus);
+      let new_glob =
+        ListLabels.fold_left ~init:glob new_strus ~f:(fun acc -> function
+          | _, (Parsetree.PVar s, _) -> String_set.add s acc
+          | _, (PTuple _, _) ->
+            (* TODO(Kakadu): add other names too *)
+            acc
+          | _, (Parsetree.(PAny | PUnit), _) -> acc
+          | _, vb ->
+            Format.eprintf "@[%a@]\n%!" Parsetree.pp_value_binding vb;
+            failwiths "not implemented %s %d" __FILE__ __LINE__)
+      in
+      loop
+        new_glob
+        (List.append ans (List.map (fun (_, vb) -> mk_vb1 flg vb) new_strus))
+        rest
+    | Parsetree.Pstr_value (flg, vb1, vbs) :: rest ->
+      (match value_bindings ~standart_globals:glob flg vb1 vbs with
+       | Error _ as e -> e
+       | Ok new_strus ->
+         let new_glob =
+           ListLabels.fold_left ~init:glob new_strus ~f:(fun acc -> function
+             | Parsetree.Pstr_value (_, (Parsetree.PVar s, _), []) -> String_set.add s acc
+             | Parsetree.Pstr_value (_, (Parsetree.PVar s, _), _) -> String_set.add s acc
+             | Parsetree.Pstr_value (_, _, _) -> acc
+             | Parsetree.Pstr_type _ -> acc)
+         in
+         loop new_glob (List.append ans new_strus) rest)
+    | (Parsetree.Pstr_type _ as td) :: rest -> loop glob (List.append ans [ td ]) rest
+  in
+  loop standart_globals [] stru
 ;;
