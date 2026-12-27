@@ -681,6 +681,29 @@ let clean_state { restriction_state; _ } =
   { restriction_state; infer_strings_as = TypeString }
 ;;
 
+let infer_cases
+      (helper :
+        Type_env.t -> inferencer_state -> Parsetree.expr -> (ty * Typedtree.expr) R.t)
+      current_level
+      env
+      table
+      state
+      (pty, ety)
+      cases
+  =
+  let infer_case acc (patt, expr) =
+    let* pty_acc, ety_acc, cases = acc in
+    let* env, patt, pty = check_pat ~level:!current_level env table patt in
+    let* ety, expr = helper env state expr in
+    let* () = unify table pty pty_acc in
+    let* () = unify table ety ety_acc in
+    let pty = elim table pty in
+    let ety = elim table ety in
+    return (pty, ety, (patt, expr) :: cases)
+  in
+  List.fold cases ~init:(return (pty, ety, [])) ~f:infer_case
+;;
+
 let infer env table expr =
   let current_level = ref 1 in
   let enter_level () =
@@ -846,18 +869,8 @@ let infer env table expr =
         let* env1, p1, pty = check_pat ~level:!current_level env table p1 in
         let* () = unify table pty expr_ty in
         let* ety, e1 = helper env1 state e1 in
-        let infer_case acc (patt, expr) =
-          let* pty_acc, ety_acc, cases = acc in
-          let* env, patt, pty = check_pat ~level:!current_level env table patt in
-          let* ety, expr = helper env state expr in
-          let* () = unify table pty pty_acc in
-          let* () = unify table ety ety_acc in
-          let pty = elim table pty in
-          let ety = elim table ety in
-          return (pty, ety, (patt, expr) :: cases)
-        in
         let* _pty, ety, cases =
-          List.fold cases ~init:(return (pty, ety, [])) ~f:infer_case
+          infer_cases helper current_level env table state (pty, ety) cases
         in
         return (ety, TMatch (expr, ((p1, e1), List.rev cases), ety))
       | EFunction ((p1, e1), cases) ->
@@ -866,18 +879,8 @@ let infer env table expr =
         let* env1, p1, pty = check_pat ~level:!current_level env table p1 in
         let* () = unify table pty targ in
         let* ety, e1 = helper env1 state e1 in
-        let infer_case acc (patt, expr) =
-          let* pty_acc, ety_acc, cases = acc in
-          let* env, patt, pty = check_pat ~level:!current_level env table patt in
-          let* ety, expr = helper env state expr in
-          let* () = unify table pty pty_acc in
-          let* () = unify table ety ety_acc in
-          let pty = elim table pty in
-          let ety = elim table ety in
-          return (pty, ety, (patt, expr) :: cases)
-        in
         let* _pty, ety, cases =
-          List.fold cases ~init:(return (pty, ety, [])) ~f:infer_case
+          infer_cases helper current_level env table state (pty, ety) cases
         in
         let trez = elim table @@ tarrow targ ety in
         return (trez, TFunction (((p1, e1), List.rev cases), trez))
