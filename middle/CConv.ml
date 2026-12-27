@@ -175,18 +175,25 @@ let%expect_test " " =
   [%expect {|{set| a, |set} |}]
 ;;
 
-let does_use_bad_names set expr =
-  let exception Found in
-  let iterator =
-    { Parsetree.default_mapper with
-      evar = (fun _ name -> if String_set.mem name set then raise Found else EVar name)
-    }
+(** All variable names occurring in [expr], ignoring binders:
+    a shadowed variable with a matching name still counts. *)
+let used_var_names =
+  let open Parsetree in
+  let rec helper acc = function
+    | EUnit | EConst _ -> acc
+    | EVar s -> SS.add s acc
+    | EIf (c, th, el) -> helper (helper (helper acc c) th) el
+    | EApp (l, r) -> helper (helper acc l) r
+    | EArray xs -> List.fold_left helper acc xs
+    | ETuple (a, b, es) -> List.fold_left helper (helper (helper acc a) b) es
+    | ELet (_, _, rhs, wher) -> helper (helper acc rhs) wher
+    | ELam (_, body) -> helper acc body
+    | EConstruct (_, es) -> List.fold_left helper acc es
+    | EMatch (scrut, (first, rest)) ->
+      let aux acc (_, e) = helper acc e in
+      List.fold_left aux (helper acc scrut) (first :: rest)
   in
-  try
-    let _ : Parsetree.expr = iterator.expr iterator expr in
-    false
-  with
-  | Found -> true
+  fun expr -> helper SS.empty expr
 ;;
 
 let gensym =
@@ -485,6 +492,182 @@ let value_binding ?(standart_globals = standart_globals) flg vb1 =
   List.rev vbs @ [ vb1 ]
 ;;
 
+(** Split [candidates] into those that must stay in a recursive group
+    together with [recursive], and those that can be emitted separately.
+
+    Elements are opaque: [name_of] extracts a name from an element and
+    [value_of] extracts the value whose used names [used_names] reports.
+
+    A candidate stays iff it (transitively) uses a name from [recursive]
+    or from another staying candidate. A self-reference alone does not
+    keep a candidate in the group, and neither does using only a
+    candidate that goes.
+
+    Returns [(stay, go)], where [stay] is [recursive] in input order
+    followed by the retained candidates in input order, and [go] holds
+    the remaining candidates in input order.
+
+    Raises [Invalid_argument] on duplicate names across both lists. *)
+let partition_recursive ~recursive ~candidates ~name_of ~value_of ~used_names =
+  let rec check_unique seen = function
+    | [] -> ()
+    | e :: rest ->
+      let name = name_of e in
+      if SS.mem name seen
+      then invalid_arg ("partition_recursive: duplicate name " ^ name)
+      else check_unique (SS.add name seen) rest
+  in
+  let seen = List.fold_left (fun acc e -> SS.add (name_of e) acc) SS.empty recursive in
+  check_unique SS.empty recursive;
+  check_unique seen candidates;
+  let recursive_names = SS.of_list (List.map name_of recursive) in
+  let used = List.map (fun e -> name_of e, used_names (value_of e)) candidates in
+  let rec fixpoint stay_names =
+    let newly =
+      List.filter_map
+        (fun (name, uses) ->
+           if SS.mem name stay_names
+           then None
+           else if SS.is_empty (SS.inter uses (SS.union recursive_names stay_names))
+           then None
+           else Some name)
+        used
+    in
+    match newly with
+    | [] -> stay_names
+    | _ -> fixpoint (SS.union stay_names (SS.of_list newly))
+  in
+  let stay_names = fixpoint SS.empty in
+  let stay =
+    recursive @ List.filter (fun e -> SS.mem (name_of e) stay_names) candidates
+  in
+  let go = List.filter (fun e -> not (SS.mem (name_of e) stay_names)) candidates in
+  stay, go
+;;
+
+let%test_module "partition_recursive" =
+  (module struct
+    let pp_partition ppf (stay, go) =
+      let pp_names ppf names = Format.fprintf ppf "[%s]" (String.concat "; " names) in
+      Format.fprintf
+        ppf
+        "stay=%a go=%a"
+        pp_names
+        (List.map fst stay)
+        pp_names
+        (List.map fst go)
+    ;;
+
+    let%expect_test "direct use of a recursive name stays" =
+      let stay, go =
+        partition_recursive
+          ~recursive:[ "f", [] ]
+          ~candidates:[ "a", [ "f" ]; "b", [] ]
+          ~name_of:fst
+          ~value_of:snd
+          ~used_names:String_set.of_list
+      in
+      Format.printf "%a\n%!" pp_partition (stay, go);
+      [%expect {| stay=[f; a] go=[b] |}]
+    ;;
+
+    let%expect_test "chain through a staying candidate stays" =
+      let stay, go =
+        partition_recursive
+          ~recursive:[ "f", [] ]
+          ~candidates:[ "a", [ "f" ]; "b", [ "a" ] ]
+          ~name_of:fst
+          ~value_of:snd
+          ~used_names:String_set.of_list
+      in
+      Format.printf "%a\n%!" pp_partition (stay, go);
+      [%expect {| stay=[f; a; b] go=[] |}]
+    ;;
+
+    let%expect_test "use of only a going candidate goes" =
+      let stay, go =
+        partition_recursive
+          ~recursive:[ "f", [] ]
+          ~candidates:[ "a", []; "b", [ "a" ] ]
+          ~name_of:fst
+          ~value_of:snd
+          ~used_names:String_set.of_list
+      in
+      Format.printf "%a\n%!" pp_partition (stay, go);
+      [%expect {| stay=[f] go=[a; b] |}]
+    ;;
+
+    let%expect_test "self-reference alone goes" =
+      let stay, go =
+        partition_recursive
+          ~recursive:[ "f", [] ]
+          ~candidates:[ "a", [ "a" ] ]
+          ~name_of:fst
+          ~value_of:snd
+          ~used_names:String_set.of_list
+      in
+      Format.printf "%a\n%!" pp_partition (stay, go);
+      [%expect {| stay=[f] go=[a] |}]
+    ;;
+
+    let%expect_test "no uses goes" =
+      let stay, go =
+        partition_recursive
+          ~recursive:[ "f", [] ]
+          ~candidates:[ "a", [] ]
+          ~name_of:fst
+          ~value_of:snd
+          ~used_names:String_set.of_list
+      in
+      Format.printf "%a\n%!" pp_partition (stay, go);
+      [%expect {| stay=[f] go=[a] |}]
+    ;;
+
+    let%expect_test "cycle without a recursive link goes" =
+      let stay, go =
+        partition_recursive
+          ~recursive:[ "f", [] ]
+          ~candidates:[ "a", [ "b" ]; "b", [ "a" ] ]
+          ~name_of:fst
+          ~value_of:snd
+          ~used_names:String_set.of_list
+      in
+      Format.printf "%a\n%!" pp_partition (stay, go);
+      [%expect {| stay=[f] go=[a; b] |}]
+    ;;
+
+    let%expect_test "cycle with one recursive link stays" =
+      let stay, go =
+        partition_recursive
+          ~recursive:[ "f", [] ]
+          ~candidates:[ "a", [ "b" ]; "b", [ "f" ] ]
+          ~name_of:fst
+          ~value_of:snd
+          ~used_names:String_set.of_list
+      in
+      Format.printf "%a\n%!" pp_partition (stay, go);
+      [%expect {| stay=[f; a; b] go=[] |}]
+    ;;
+
+    let%expect_test "duplicate names raise" =
+      try
+        let _ =
+          partition_recursive
+            ~recursive:[ "f", [] ]
+            ~candidates:[ "f", [] ]
+            ~name_of:fst
+            ~value_of:snd
+            ~used_names:String_set.of_list
+        in
+        Format.printf "no exception\n"
+      with
+      | Invalid_argument msg ->
+        Format.printf "Invalid_argument: %s\n" msg;
+        [%expect {| Invalid_argument: partition_recursive: duplicate name f |}]
+    ;;
+  end)
+;;
+
 let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
   (* Format.printf "%s: 1 + %d\n" __FUNCTION__ (List.length vbs); *)
   let _ : Frontend.Parsetree.value_binding = vb1 in
@@ -519,57 +702,27 @@ let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
           This means, when this nested definition bubbles up, the size of recursive group increases.
           The same happens when nested function calls another nested function that calls something
           that belong to recursive group. *)
-      let in_group =
-        let names =
-          List.map
-            (function
-              | _, (Parsetree.PVar nm, _) -> nm
-              | _ -> assert false)
-            all_lifted
-        in
-        let exprs = List.map (fun (_, (_, e)) -> e) all_lifted in
-        let index_of name = List.assoc_opt name (List.mapi (fun i n -> n, i) names) in
-        let refs_group stay i =
-          let exception Found in
-          let iter =
-            { Parsetree.default_mapper with
-              evar =
-                (fun _ name ->
-                  match index_of name with
-                  | Some j when List.mem j stay -> raise Found
-                  | _ -> EVar name)
-            }
-          in
-          does_use_bad_names bad_names (List.nth exprs i)
-          ||
-          try
-            let _ = iter.expr iter (List.nth exprs i) in
-            false
-          with
-          | Found -> true
-        in
-        let rec fixpoint stay =
-          let newly =
-            List.mapi (fun i _ -> i) exprs
-            |> List.filter (fun i -> (not (List.mem i stay)) && refs_group stay i)
-          in
-          match newly with
-          | [] -> stay
-          | _ -> fixpoint (stay @ newly)
-        in
-        SS.union
-          bad_names
-          (SS.of_list (List.map (fun i -> List.nth names i) (fixpoint [])))
+      let name_of = function
+        | _, (Parsetree.PVar name, _) -> name
+        | _ -> assert false
       in
-      let rec_vbs, other_vbs =
-        List.fold_left
-          (fun (acc_vb, acc_other) (flg, ((p, e) as vb)) ->
-             if does_use_bad_names in_group e
-             then (flg, vb) :: acc_vb, acc_other
-             else acc_vb, (flg, vb) :: acc_other)
-          (List.rev rec_vbs, [])
-          all_lifted
+      let value_of = function
+        | _, (_, expr) -> expr
       in
+      let recursive_vbs = List.rev rec_vbs in
+      let stay, go =
+        partition_recursive
+          ~recursive:recursive_vbs
+          ~candidates:all_lifted
+          ~name_of
+          ~value_of
+          ~used_names:used_var_names
+      in
+      (* Preserve the previous emission order: retained lifted bindings
+         (reversed) before the original group members. *)
+      let rec_part, retained = Base.List.split_n stay (List.length recursive_vbs) in
+      let rec_vbs = List.rev retained @ rec_part in
+      let other_vbs = List.rev go in
       match check_group_syntactically (List.map snd rec_vbs) with
       | Error _ as e -> e
       | Ok () ->
