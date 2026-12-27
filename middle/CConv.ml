@@ -205,6 +205,9 @@ let used_var_names =
     | EMatch (scrut, (first, rest)) ->
       let aux acc (_, e) = helper acc e in
       List.fold_left aux (helper acc scrut) (first :: rest)
+    | EFunction (first, rest) ->
+      let aux acc (_, e) = helper acc e in
+      List.fold_left aux acc (first :: rest)
   in
   fun expr -> helper SS.empty expr
 ;;
@@ -262,6 +265,19 @@ let%test_module "classify" =
       let expr = EApp (EApp (EVar "+", EVar "x"), EConst (PConst_int 1)) in
       Format.printf "%a\n%!" pp_classify (classify standart_globals [ PVar "x" ] expr);
       [%expect {| None |}]
+    ;;
+
+    let%expect_test "EFunction capturing a free var" =
+      let open Parsetree in
+      (* function | x -> x + y | _ -> 0 : x is bound by the case pattern,
+         + is a standard global, only y is captured *)
+      let expr =
+        EFunction
+          ( (PVar "x", EApp (EApp (EVar "+", EVar "x"), EVar "y"))
+          , [ PAny, EConst (PConst_int 0) ] )
+      in
+      Format.printf "%a\n%!" pp_classify (classify standart_globals [] expr);
+      [%expect {| Some {set| y, |set} |}]
     ;;
   end)
 ;;
@@ -375,29 +391,29 @@ let helper_vb1 ?(standart_globals = standart_globals)
             in
             let* () = save (isrec, (pat, rhs)) in
             return body)
-        | Some extra ->
-          log "classify says Some %a" String_set.pp extra;
-          let* rhs = helper (String_set.union extra globals) rhs in
-          let by, rhs =
-            let new_args = String_set.to_seq extra |> List.of_seq in
-            (* TODO(Kakadu): replace multiple arguments by flat closures somewhere here *)
-            let by =
-              List.fold_right (fun name acc -> eapp1 acc (evar name)) new_args (evar name)
-            in
-            let wrap rhs =
-              List.fold_left (fun acc name -> elam (PVar name) acc) rhs new_args
-            in
-            match isrec with
-            | Recursive ->
-              let () =
-                let open Pprint in
-                log "Going to subst (inside a body) %a |~~> %a" pp_pattern pat pp_expr by
-              in
-              let rhs = subst name ~by rhs in
-              let rhs = elams args rhs in
-              by, wrap rhs
-            | NonRecursive -> by, wrap (List.fold_right elam args_like rhs)
-          in
+       | Some extra ->
+         log "classify says Some %a" String_set.pp extra;
+         let* rhs = helper (String_set.union extra globals) rhs in
+         let by, rhs =
+           let new_args = String_set.to_seq extra |> List.of_seq in
+           (* TODO(Kakadu): replace multiple arguments by flat closures somewhere here *)
+           let by =
+             List.fold_right (fun name acc -> eapp1 acc (evar name)) new_args (evar name)
+           in
+           let wrap rhs =
+             List.fold_left (fun acc name -> elam (PVar name) acc) rhs new_args
+           in
+           match isrec with
+           | Recursive ->
+             let () =
+               let open Pprint in
+               log "Going to subst (inside a body) %a |~~> %a" pp_pattern pat pp_expr by
+             in
+             let rhs = subst name ~by rhs in
+             let rhs = elams args rhs in
+             by, wrap rhs
+           | NonRecursive -> by, wrap (List.fold_right elam args_like rhs)
+         in
          log "new rhs = %a" Pprint.pp_expr rhs;
          let () =
            let open Pprint in
