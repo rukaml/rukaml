@@ -2,3 +2,4 @@
 _build
 _coverage
 /jit/bench/harness
+rukaml_stdlib.o
