@@ -110,7 +110,10 @@ val eland : expr -> expr -> expr
 val e_cons : expr -> expr -> expr
 val etuple : expr -> expr -> expr list -> expr
 val earray : expr list -> expr
+
+(** View expression as multi-argument lambda  *)
 val group_lams : expr -> pattern list * expr
+
 val pnil : pattern
 val enil : expr
 val pcons : pattern -> pattern -> pattern

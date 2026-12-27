@@ -38,7 +38,7 @@ end
 
 module SS = String_set
 
-let check_group vbs : (unit, error) Result.t =
+let check_group_syntactically vbs : (unit, error) Result.t =
   let rec loop seen = function
     | [] -> Ok ()
     | (Parsetree.PVar name, _) :: rest ->
@@ -189,8 +189,6 @@ let does_use_bad_names set expr =
   | Found -> true
 ;;
 
-let sugarize_let = Parsetree.group_lams
-
 let gensym =
   let last = ref 0 in
   fun ?(prefix = "fresh") () ->
@@ -295,7 +293,7 @@ let helper_vb1 ?(standart_globals = standart_globals)
       return (earray xs)
     | ELam (_, _) ->
       log "Got ELam _: globals = %a" SS.pp globals;
-      (match sugarize_let root_expr with
+      (match Parsetree.group_lams root_expr with
        | arg_pats, rhs ->
          (match classify standart_globals arg_pats rhs with
           | None ->
@@ -353,7 +351,7 @@ let helper_vb1 ?(standart_globals = standart_globals)
     | ELet (isrec, (PVar name as pat), rhs, wher) when is_abstraction rhs ->
       log "ELet %a" Pprint.pp_expr root_expr;
       let args, rhs =
-        match sugarize_let rhs with
+        match Parsetree.group_lams rhs with
         | xs, rhs -> xs, rhs
       in
       let args_like =
@@ -380,33 +378,29 @@ let helper_vb1 ?(standart_globals = standart_globals)
             in
             let* () = save (isrec, (pat, rhs)) in
             return body)
-       | Some extra ->
-         log "classify says Some %a" String_set.pp extra;
-         let* rhs = helper String_set.(union extra globals) rhs in
-         let new_args = String_set.to_seq extra |> List.of_seq in
-         (* TODO(Kakadu): replace multiple arguments by flat closures somewhere here *)
-         let by =
-           List.fold_right (fun name acc -> eapp1 acc (evar name)) new_args (evar name)
-         in
-         let rhs =
-           match isrec with
-           | Recursive ->
-             let () =
-               let open Pprint in
-               log "Going to subst (inside a body) %a |~~> %a" pp_pattern pat pp_expr by
-             in
-             let rhs = subst name ~by rhs in
-             let rhs = elams args rhs in
-             let rhs =
-               List.fold_left (fun acc name -> elam (PVar name) acc) rhs new_args
-             in
-             rhs
-           | NonRecursive ->
-             List.fold_left
-               (fun acc name -> elam (PVar name) acc)
-               (List.fold_right elam args_like rhs)
-               new_args
-         in
+        | Some extra ->
+          log "classify says Some %a" String_set.pp extra;
+          let* rhs = helper (String_set.union extra globals) rhs in
+          let by, rhs =
+            let new_args = String_set.to_seq extra |> List.of_seq in
+            (* TODO(Kakadu): replace multiple arguments by flat closures somewhere here *)
+            let by =
+              List.fold_right (fun name acc -> eapp1 acc (evar name)) new_args (evar name)
+            in
+            let wrap rhs =
+              List.fold_left (fun acc name -> elam (PVar name) acc) rhs new_args
+            in
+            match isrec with
+            | Recursive ->
+              let () =
+                let open Pprint in
+                log "Going to subst (inside a body) %a |~~> %a" pp_pattern pat pp_expr by
+              in
+              let rhs = subst name ~by rhs in
+              let rhs = elams args rhs in
+              by, wrap rhs
+            | NonRecursive -> by, wrap (List.fold_right elam args_like rhs)
+          in
          log "new rhs = %a" Pprint.pp_expr rhs;
          let () =
            let open Pprint in
@@ -495,7 +489,7 @@ let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
   (* Format.printf "%s: 1 + %d\n" __FUNCTION__ (List.length vbs); *)
   let _ : Frontend.Parsetree.value_binding = vb1 in
   let all_vbs = vb1 :: vbs in
-  match check_group all_vbs with
+  match check_group_syntactically all_vbs with
   | Error _ as e -> e
   | Ok () ->
     if flg = Parsetree.Recursive
@@ -515,48 +509,44 @@ let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
         List.fold_left
           (fun (acc_vb, acc_other) vb ->
              let vb, vbs = helper_vb1 ~standart_globals:globals flg vb in
-             (* Printf.printf "helper_vb1 returned:\n";
-           List.iteri
-             (fun i vb -> Format.printf "@[%i : %a@]@," i Pprint.value_bindings [ vb ])
-             (vb :: vbs);
-           Printf.printf "\n"; *)
              vb :: acc_vb, vbs :: acc_other)
           ([], [])
           all_vbs
       in
-      (* List.rev_map (fun vb -> Parsetree.Pstr_value (vb, [])) (List.concat other_vbs)
-    @ [ Parsetree.pstr_value_of_vbs rec_vbs ] *)
       let all_lifted = List.concat other_vbs in
-      (* Compute the set of names that must stay in the recursive group.
-       A lifted lambda must stay if it references any name in the group
-       (original mutual names OR another lifted lambda that also stays). *)
+      (*  Compute the set of names that must stay in the recursive group.
+          For example, nested function definition can call a function from this recursive group.
+          This means, when this nested definition bubbles up, the size of recursive group increases.
+          The same happens when nested function calls another nested function that calls something
+          that belong to recursive group. *)
       let in_group =
         let names =
           List.map
             (function
               | _, (Parsetree.PVar nm, _) -> nm
-              | _ -> "")
+              | _ -> assert false)
             all_lifted
         in
         let exprs = List.map (fun (_, (_, e)) -> e) all_lifted in
         let index_of name = List.assoc_opt name (List.mapi (fun i n -> n, i) names) in
         let refs_group stay i =
+          let exception Found in
+          let iter =
+            { Parsetree.default_mapper with
+              evar =
+                (fun _ name ->
+                  match index_of name with
+                  | Some j when List.mem j stay -> raise Found
+                  | _ -> EVar name)
+            }
+          in
           does_use_bad_names bad_names (List.nth exprs i)
-          || let exception Found in
-             let iter =
-               { Parsetree.default_mapper with
-                 evar =
-                   (fun _ name ->
-                     match index_of name with
-                     | Some j when List.mem j stay -> raise Found
-                     | _ -> EVar name)
-               }
-             in
-             try
-               let _ = iter.expr iter (List.nth exprs i) in
-               false
-             with
-             | Found -> true
+          ||
+          try
+            let _ = iter.expr iter (List.nth exprs i) in
+            false
+          with
+          | Found -> true
         in
         let rec fixpoint stay =
           let newly =
@@ -580,7 +570,7 @@ let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
           (List.rev rec_vbs, [])
           all_lifted
       in
-      match check_group (List.map snd rec_vbs) with
+      match check_group_syntactically (List.map snd rec_vbs) with
       | Error _ as e -> e
       | Ok () ->
         if Base.List.is_empty other_vbs
@@ -590,7 +580,7 @@ let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
             (List.map (fun (flg, vb) -> Parsetree.Pstr_value (flg, vb, [])) other_vbs
              @ [ Parsetree.pstr_value_of_vbs flg (List.map snd rec_vbs) ]))
     (* failwiths "not implemented %s %d" __FUNCTION__ __LINE__ *)
-    else failwiths "not implemented: non-recurusve letrec.  %s %d" __FUNCTION__ __LINE__
+    else failwiths "not implemented: non-recursive letrec.  %s %d" __FUNCTION__ __LINE__
 ;;
 
 let mk_vb1 flg vb = Parsetree.Pstr_value (flg, vb, [])
