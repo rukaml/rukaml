@@ -52,6 +52,7 @@ let check_group_syntactically vbs : (unit, error) Result.t =
 
 let simplify =
   let open Parsetree in
+  let map_cases f (first, rest) = f first, List.map f rest in
   let rec helper = function
     (* (fun x -> (fun a -> B) x) ~~> (fun a -> B) *)
     | ELam (PVar x, EApp ((ELam (_, _) as func), EVar y)) when x = y -> helper func
@@ -64,10 +65,12 @@ let simplify =
     | ELet (isrec, pat, rhs, wher) -> elet ~isrec pat (helper rhs) (helper wher)
     | EUnit -> EUnit
     | EConstruct (name, e) -> econstruct name (List.map helper e)
-    | EMatch (e, ((p1, e1), pes)) ->
-      ematch (helper e) (p1, helper e1) (List.map (fun (p, e) -> p, helper e) pes)
-    | EFunction ((p1, e1), pes) ->
-      efunction (p1, helper e1) (List.map (fun (p, e) -> p, helper e) pes)
+    | EMatch (e, cases) ->
+      let first, rest = map_cases (fun (p, e) -> p, helper e) cases in
+      ematch (helper e) first rest
+    | EFunction cases ->
+      let first, rest = map_cases (fun (p, e) -> p, helper e) cases in
+      efunction first rest
   in
   helper
 ;;
@@ -106,12 +109,11 @@ let free_vars_of_expr =
     | ETuple (a, b, es) -> List.fold_left helper (helper (helper acc a) b) es
     | ELam (pat, rhs) -> SS.diff (helper acc rhs) (vars_from_pattern pat)
     | EConstruct (_, es) -> List.fold_left helper acc es
-    | EMatch (expr, (pe1, pes)) ->
-      let aux acc (p, e) = SS.diff (helper acc e) (vars_from_pattern p) in
-      List.fold_left aux (helper acc expr) (pe1 :: pes)
-    | EFunction (pe1, pes) ->
-      let aux acc (p, e) = SS.diff (helper acc e) (vars_from_pattern p) in
-      List.fold_left aux acc (pe1 :: pes)
+    | EMatch (expr, cases) -> fold_cases (helper acc expr) cases
+    | EFunction cases -> fold_cases acc cases
+  and fold_cases acc (first, rest) =
+    let aux acc (p, e) = SS.diff (helper acc e) (vars_from_pattern p) in
+    List.fold_left aux acc (first :: rest)
   in
   helper String_set.empty
 ;;
@@ -154,16 +156,12 @@ let rec subst x ~by:v =
       else elet ~isrec fpat (helper body) (helper wher)
     | EUnit -> EUnit
     | EConstruct (name, arg) -> econstruct name (List.map helper arg)
-    | EMatch (subject, (case, cases)) ->
-      let aux (patt, expr) =
-        if SS.mem x (vars_from_pattern patt) then patt, expr else patt, helper expr
-      in
-      ematch (helper subject) (aux case) (List.map aux cases)
-    | EFunction (case, cases) ->
-      let aux (patt, expr) =
-        if SS.mem x (vars_from_pattern patt) then patt, expr else patt, helper expr
-      in
-      efunction (aux case) (List.map aux cases)
+    | EMatch (subject, cases) ->
+      let first, rest = map_cases cases in
+      ematch (helper subject) first rest
+    | EFunction cases ->
+      let first, rest = map_cases cases in
+      efunction first rest
     | ELet (isrec, ((PUnit | PAny) as pat), rhs, wher) ->
       (* TODO : is it correct ? *)
       let rhs' = helper rhs in
@@ -171,6 +169,11 @@ let rec subst x ~by:v =
       elet ~isrec pat rhs' wher'
     | ELet (_, PConstruct _, _, _) | ELet (_, PConst _, _, _) ->
       failwith "not implemented 7"
+  and map_cases (first, rest) =
+    let aux (patt, expr) =
+      if SS.mem x (vars_from_pattern patt) then patt, expr else patt, helper expr
+    in
+    aux first, List.map aux rest
   in
   helper
 ;;
@@ -312,6 +315,20 @@ let helper_vb1 ?(standart_globals = standart_globals)
       let fields, rhs, wher = rename_many ~prefix (isrec, fields, rhs, wher) in
       PConstruct (constr, fields), rhs, wher
   in
+  (* Lift an already-converted abstraction body to a fresh top-level
+     binding. [extra] is the result of [classify]: [None] means no
+     closure arguments are needed, [Some vars] means the lifted
+     binding takes them as extra leading parameters. *)
+  let lift_abstraction new_f converted = function
+    | None ->
+      let* () = save (NonRecursive, (PVar new_f, converted)) in
+      return (EVar new_f)
+    | Some extra ->
+      let es = SS.to_seq extra |> List.of_seq in
+      let new_rhs = List.fold_left (fun acc x -> elam (PVar x) acc) converted es in
+      let* () = save (NonRecursive, (PVar new_f, new_rhs)) in
+      return (eapp (EVar new_f) (List.rev_map evar es))
+  in
   let rec helper globals : Parsetree.expr -> ((rec_flag * value_binding) list, expr) t =
     fun root_expr ->
     log "Calling helper on @[%a@] and @[%a@]" SS.pp globals Pprint.pp_expr root_expr;
@@ -405,134 +422,51 @@ let helper_vb1 ?(standart_globals = standart_globals)
       let* rhs = helper new_env rhs in
       let* body = helper new_env wher in
       return (elet pat rhs body)
-    | EMatch (scrut, (case, cases)) ->
-      let conv_case (patt, expr) =
-        let new_env = String_set.union globals (vars_from_pattern patt) in
-        let* expr = helper new_env expr in
-        return (patt, expr)
-      in
-      let f acc case =
-        let* acc = acc in
-        let* case = conv_case case in
-        return (case :: acc)
-      in
+    | EMatch (scrut, cases) ->
       let* scrut = helper globals scrut in
-      let* case = conv_case case in
-      let* cases = Base.List.fold ~f ~init:(return []) cases in
-      return (ematch scrut case (List.rev cases))
-
+      let* first, rest = conv_cases globals cases in
+      return (ematch scrut first rest)
     | ELam (_, _) ->
       log "Got ELam _: globals = %a" SS.pp globals;
-      (match Parsetree.group_lams root_expr with
-       | arg_pats, rhs ->
-         (match classify standart_globals arg_pats rhs with
-          | None ->
-            (* TODO(Kakadu): Create a new lambda here too *)
-            log "None : %d" __LINE__;
-            let new_f =
-              gensym
-                ~prefix:
-                  (* TODO: it is not the best way to provide fresh names *)
-                  "__lifted_lam"
-                ()
-            in
-            let* rhs = helper (SS.union (vars_from_patterns arg_pats) globals) rhs in
-            let* () = save (NonRecursive, (PVar new_f, elams arg_pats rhs)) in
-            return (EVar new_f)
-          | Some extra ->
-            log "Some %d, %a" __LINE__ SS.pp extra;
-            let new_f =
-              gensym
-                ~prefix:
-                  (* TODO: it is not the best way to provide fresh names *)
-                  "__lifted_lam"
-                ()
-            in
-            (* TODO: maybe call on e too? *)
-            let es = SS.to_seq extra |> List.of_seq in
-            let* rhs = helper (SS.union (vars_from_patterns arg_pats) globals) rhs in
-            let new_rhs =
-              List.fold_left (fun acc x -> elam (PVar x) acc) (elams arg_pats rhs) es
-            in
-            let* () = save (NonRecursive, (PVar new_f, new_rhs)) in
-            let new_call = eapp (EVar new_f) (List.rev_map evar es) in
-            return new_call)
-         (* let* e = helper globals e in
-            return (elam (PVar v) e) *)
-         (* let subj = ELam (PVar v, e) in
-            log "\tgot expr : %a" Pprint.pp_expr subj;
-            log "\tglobals  : %a" String_set.pp globals;
-            let fvs = free_vars_of_expr e in
-            log "conv.helper. fvs of rhs = %a" String_set.pp fvs;
-            let vars = without fvs ~other:(String_set.add v globals) in
-            log "conv.helper. vars = %a" String_set.pp vars;
-            let ans = String_set.fold (fun name acc -> ELam (PVar name, acc)) vars subj in
-            let ans = String_set.fold (fun name acc -> EApp (acc, EVar name)) vars ans in
-            log "conv.helper. ans = %a" Pprint.pp_expr ans;
-            return ans *))
-
-    | EFunction _ ->
+      let arg_pats, rhs = Parsetree.group_lams root_expr in
+      let extra = classify standart_globals arg_pats rhs in
+      let new_f = gensym ~prefix:"__lifted_lam" () in
+      let* converted_rhs = helper (SS.union (vars_from_patterns arg_pats) globals) rhs in
+      lift_abstraction new_f (elams arg_pats converted_rhs) extra
+    | EFunction cases ->
       log "Got EFunction: globals = %a" SS.pp globals;
-      (match classify standart_globals [] root_expr with
-       | None ->
-         let new_f = gensym ~prefix:"__lifted_lam" () in
-         let conv_case (patt, expr) =
-           let new_env = SS.union globals (vars_from_pattern patt) in
-           let* expr = helper new_env expr in
-           return (patt, expr)
-         in
-         let case, cases =
-           match root_expr with
-           | EFunction c -> c
-           | _ -> assert false
-         in
-         let* case = conv_case case in
-         let* cases =
-           Base.List.fold
-             ~f:(fun acc c ->
-               let* acc = acc in
-               let* c = conv_case c in
-               return (c :: acc))
-             ~init:(return [])
-             cases
-         in
-         let converted = efunction case (List.rev cases) in
-         let* () = save (NonRecursive, (PVar new_f, converted)) in
-         return (EVar new_f)
-       | Some extra ->
-         let new_f = gensym ~prefix:"__lifted_lam" () in
-         let es = SS.to_seq extra |> List.of_seq in
-         let case, cases =
-           match root_expr with
-           | EFunction c -> c
-           | _ -> assert false
-         in
-         let conv_case (patt, expr) =
-           let new_env = SS.union (SS.union extra globals) (vars_from_pattern patt) in
-           let* expr = helper new_env expr in
-           return (patt, expr)
-         in
-         let* case = conv_case case in
-         let* cases =
-           Base.List.fold
-             ~f:(fun acc c ->
-               let* acc = acc in
-               let* c = conv_case c in
-               return (c :: acc))
-             ~init:(return [])
-             cases
-         in
-         let converted = efunction case (List.rev cases) in
-         let new_rhs = List.fold_left (fun acc x -> elam (PVar x) acc) converted es in
-         let* () = save (NonRecursive, (PVar new_f, new_rhs)) in
-         let new_call = eapp (EVar new_f) (List.rev_map evar es) in
-         return new_call)
-
+      let extra = classify standart_globals [] root_expr in
+      (* In the [Some] case the closure arguments are in scope inside
+         the cases, so they join [globals] for the recursive conversion. *)
+      let env =
+        match extra with
+        | None -> globals
+        | Some extra -> SS.union extra globals
+      in
+      let new_f = gensym ~prefix:"__lifted_lam" () in
+      let* first, rest = conv_cases env cases in
+      lift_abstraction new_f (efunction first rest) extra
     | ELet (isrec, ((PUnit | PAny | PConst _ | PConstruct (_, [])) as pat), rhs, wher) ->
       log "ELet with pattern %a" Pprint.pp_pattern pat;
       let* rhs = helper globals rhs in
       let* body = helper globals wher in
       return (elet ~isrec pat rhs body)
+  and conv_case globals (patt, expr) =
+    let new_env = SS.union globals (vars_from_pattern patt) in
+    let* expr = helper new_env expr in
+    return (patt, expr)
+  and conv_cases globals (first, rest) =
+    let* first = conv_case globals first in
+    let* rest =
+      Base.List.fold
+        ~f:(fun acc c ->
+          let* acc = acc in
+          let* c = conv_case globals c in
+          return (c :: acc))
+        ~init:(return [])
+        rest
+    in
+    return (first, List.rev rest)
   and helper_list globals es =
     let* es =
       List.fold_left
@@ -548,27 +482,18 @@ let helper_vb1 ?(standart_globals = standart_globals)
   let simplify_rec_vb (flg, x) = flg, simplify_vb x in
   fun flg vb ->
     match flg, vb with
-    | is_rec, ((PVar v as pat), (EFunction _ as root)) ->
-      log "%s %d, is_rec = %a, name = %S (EFunction)" __FUNCTION__ __LINE__ pp_rec_flag is_rec v;
+    | is_rec, ((PVar v as pat), EFunction (first, rest)) ->
+      log
+        "%s %d, is_rec = %a, name = %S (EFunction)"
+        __FUNCTION__
+        __LINE__
+        pp_rec_flag
+        is_rec
+        v;
       let enriched_globals = standart_globals |> String_set.add v in
-      let conv_case (patt, expr) =
-        let case_env = SS.union enriched_globals (vars_from_pattern patt) in
-        let* expr = helper case_env expr in
-        return (patt, expr)
-      in
-      let case, cases = match root with EFunction c -> c | _ -> assert false in
       let compute =
-        let* case = conv_case case in
-        let* cases =
-          Base.List.fold
-            ~f:(fun acc c ->
-              let* acc = acc in
-              let* c = conv_case c in
-              return (c :: acc))
-            ~init:(return [])
-            cases
-        in
-        return (efunction case (List.rev cases))
+        let* first, rest = conv_cases enriched_globals (first, rest) in
+        return (efunction first rest)
       in
       let saved, converted = Monads.Store.run compute [] in
       (is_rec, (pat, converted)), saved
