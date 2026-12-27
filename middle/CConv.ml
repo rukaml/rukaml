@@ -225,7 +225,7 @@ let standart_globals =
 
 let elams = List.fold_right Parsetree.elam
 
-(** Returns [Some ] when there are arguments coming from closure *)
+(** Returns [Some names] when [expr] has non-empty closure. *)
 let classify standart_globals patterns expr =
   let fvs = free_vars_of_expr expr in
   log "free vars inside `%a` are:\n%a\n%!" Pprint.pp_expr expr SS.pp fvs;
@@ -259,7 +259,7 @@ let helper_vb1 ?(standart_globals = standart_globals)
   :  Parsetree.rec_flag
   -> Parsetree.value_binding
   -> rec_vb * rec_vb list
-  (* TODO: ideally we return taret value binding and list of value bindingd list,
+  (* TODO: ideally we return target value binding and list of value bindings list,
   because nested function could be mutually-recursive.
   At the moment nested let rec is not parsed. *)
   =
@@ -315,55 +315,6 @@ let helper_vb1 ?(standart_globals = standart_globals)
     | EArray xs ->
       let* xs = helper_list globals xs in
       return (earray xs)
-    | ELam (_, _) ->
-      log "Got ELam _: globals = %a" SS.pp globals;
-      (match Parsetree.group_lams root_expr with
-       | arg_pats, rhs ->
-         (match classify standart_globals arg_pats rhs with
-          | None ->
-            (* TODO(Kakadu): Create a new lambda here too *)
-            log "None : %d" __LINE__;
-            let new_f =
-              gensym
-                ~prefix:
-                  (* TODO: it is not the best way to provide fresh names *)
-                  "__lifted_lam"
-                ()
-            in
-            let* rhs = helper (SS.union (vars_from_patterns arg_pats) globals) rhs in
-            let* () = save (NonRecursive, (PVar new_f, elams arg_pats rhs)) in
-            return (EVar new_f)
-          | Some extra ->
-            log "Some %d, %a" __LINE__ SS.pp extra;
-            let new_f =
-              gensym
-                ~prefix:
-                  (* TODO: it is not the best way to provide fresh names *)
-                  "__lifted_lam"
-                ()
-            in
-            (* TODO: maybe call on e too? *)
-            let es = SS.to_seq extra |> List.of_seq in
-            let* rhs = helper (SS.union (vars_from_patterns arg_pats) globals) rhs in
-            let new_rhs =
-              List.fold_left (fun acc x -> elam (PVar x) acc) (elams arg_pats rhs) es
-            in
-            let* () = save (NonRecursive, (PVar new_f, new_rhs)) in
-            let new_call = eapp (EVar new_f) (List.rev_map evar es) in
-            return new_call)
-         (* let* e = helper globals e in
-            return (elam (PVar v) e) *)
-         (* let subj = ELam (PVar v, e) in
-            log "\tgot expr : %a" Pprint.pp_expr subj;
-            log "\tglobals  : %a" String_set.pp globals;
-            let fvs = free_vars_of_expr e in
-            log "conv.helper. fvs of rhs = %a" String_set.pp fvs;
-            let vars = without fvs ~other:(String_set.add v globals) in
-            log "conv.helper. vars = %a" String_set.pp vars;
-            let ans = String_set.fold (fun name acc -> ELam (PVar name, acc)) vars subj in
-            let ans = String_set.fold (fun name acc -> EApp (acc, EVar name)) vars ans in
-            log "conv.helper. ans = %a" Pprint.pp_expr ans;
-            return ans *))
     | ETuple (e1, e2, es) ->
       let* e1 = helper globals e1 in
       let* e2 = helper globals e2 in
@@ -374,10 +325,7 @@ let helper_vb1 ?(standart_globals = standart_globals)
       return (econstruct name es)
     | ELet (isrec, (PVar name as pat), rhs, wher) when is_abstraction rhs ->
       log "ELet %a" Pprint.pp_expr root_expr;
-      let args, rhs =
-        match Parsetree.group_lams rhs with
-        | xs, rhs -> xs, rhs
-      in
+      let args, rhs = Parsetree.group_lams rhs in
       let args_like =
         match isrec with
         | Recursive -> pat :: args
@@ -394,11 +342,8 @@ let helper_vb1 ?(standart_globals = standart_globals)
           | _ ->
             let rhs = elams args rhs in
             let pat, rhs, body =
-              rename_vars
-                ~prefix:
-                  (* notice: fresh name is really required here *)
-                  "__lifted_let"
-                (isrec, pat, rhs, body)
+              (* notice: fresh name is really required here *)
+              rename_vars ~prefix:"__lifted_let" (isrec, pat, rhs, body)
             in
             let* () = save (isrec, (pat, rhs)) in
             return body)
@@ -464,6 +409,55 @@ let helper_vb1 ?(standart_globals = standart_globals)
       let* case = conv_case case in
       let* cases = Base.List.fold ~f ~init:(return []) cases in
       return (ematch scrut case (List.rev cases))
+    | ELam (_, _) ->
+      log "Got ELam _: globals = %a" SS.pp globals;
+      (match Parsetree.group_lams root_expr with
+       | arg_pats, rhs ->
+         (match classify standart_globals arg_pats rhs with
+          | None ->
+            (* TODO(Kakadu): Create a new lambda here too *)
+            log "None : %d" __LINE__;
+            let new_f =
+              gensym
+                ~prefix:
+                  (* TODO: it is not the best way to provide fresh names *)
+                  "__lifted_lam"
+                ()
+            in
+            let* rhs = helper (SS.union (vars_from_patterns arg_pats) globals) rhs in
+            let* () = save (NonRecursive, (PVar new_f, elams arg_pats rhs)) in
+            return (EVar new_f)
+          | Some extra ->
+            log "Some %d, %a" __LINE__ SS.pp extra;
+            let new_f =
+              gensym
+                ~prefix:
+                  (* TODO: it is not the best way to provide fresh names *)
+                  "__lifted_lam"
+                ()
+            in
+            (* TODO: maybe call on e too? *)
+            let es = SS.to_seq extra |> List.of_seq in
+            let* rhs = helper (SS.union (vars_from_patterns arg_pats) globals) rhs in
+            let new_rhs =
+              List.fold_left (fun acc x -> elam (PVar x) acc) (elams arg_pats rhs) es
+            in
+            let* () = save (NonRecursive, (PVar new_f, new_rhs)) in
+            let new_call = eapp (EVar new_f) (List.rev_map evar es) in
+            return new_call)
+         (* let* e = helper globals e in
+            return (elam (PVar v) e) *)
+         (* let subj = ELam (PVar v, e) in
+            log "\tgot expr : %a" Pprint.pp_expr subj;
+            log "\tglobals  : %a" String_set.pp globals;
+            let fvs = free_vars_of_expr e in
+            log "conv.helper. fvs of rhs = %a" String_set.pp fvs;
+            let vars = without fvs ~other:(String_set.add v globals) in
+            log "conv.helper. vars = %a" String_set.pp vars;
+            let ans = String_set.fold (fun name acc -> ELam (PVar name, acc)) vars subj in
+            let ans = String_set.fold (fun name acc -> EApp (acc, EVar name)) vars ans in
+            log "conv.helper. ans = %a" Pprint.pp_expr ans;
+            return ans *))
     | ELet (isrec, ((PUnit | PAny | PConst _ | PConstruct (_, [])) as pat), rhs, wher) ->
       log "ELet with pattern %a" Pprint.pp_pattern pat;
       let* rhs = helper globals rhs in
@@ -686,7 +680,6 @@ let%test_module "partition_recursive" =
 ;;
 
 let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
-  (* Format.printf "%s: 1 + %d\n" __FUNCTION__ (List.length vbs); *)
   let _ : Frontend.Parsetree.value_binding = vb1 in
   let all_vbs = vb1 :: vbs in
   match check_group_syntactically all_vbs with
