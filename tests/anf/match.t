@@ -643,3 +643,60 @@
                    field2
               else match_failure 666 )))
     with (1) match_failure 666 )
+
+  
+  $ run << EOF
+  > type t = 
+  >   | A
+  >   | B of int
+  > 
+  > let f x =
+  >   match x with
+  >   | A -> 1
+  >   | _ -> 2
+  >   | B n -> n
+  > EOF
+
+
+  $ run << EOF
+  > type t =
+  >   | A of int
+  >   | B
+  > 
+  > let f x =
+  >   match x with
+  >   | A 0 -> 1
+  >   | A _ -> 2
+  >   | A 1 -> 3
+  >   | B -> 4
+  > EOF
+
+
+  $ run << EOF
+  > type t =
+  >   | A of int
+  >   | B
+  > 
+  > let f x =
+  >   match x with
+  >   | A 0 -> 1
+  >   | A 1 -> 2
+  >   | A n -> n + 3
+  >   | B -> 4
+  > EOF
+
+
+  $ run << EOF
+  > type t1 =
+  >   | A
+  >   | B
+  > 
+  > type t2 =
+  >   | C
+  >   | D
+  > 
+  > let f x y =
+  >   match (x, y) with
+  >   | (_, C) -> 1
+  >   | (A, C) -> 2
+  >   | (_, D) -> 3

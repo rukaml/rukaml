@@ -1106,20 +1106,23 @@ let anf =
         let available_branches, available_summ =
           List.fold_right
             (fun c (bs, s) ->
-               let c_arity = constr_arity c in
-               let fields, sp_scrut = scrut_spec c_arity scrut in
-               let sp_matrix = matrix_spec c fields scrut_hd matrix in
-               let sp_def = def_spec c fields scrut_hd def in
                let sp_ctx = ctx_spec c ctx in
-               let expr, summ = process_matrix sp_scrut sp_matrix ex sp_def sp_ctx k in
-               let expr =
-                 List.fold_right2
-                   (fun field i acc -> make_let_nonrec field (access scrut_hd i) acc)
-                   fields
-                   (List.init c_arity (fun i -> i))
-                   expr
-               in
-               (c, expr) :: bs, summary_union s (ExitMap.map ctx_col summ))
+               if sp_ctx = []
+               then bs, s
+               else (
+                 let c_arity = constr_arity c in
+                 let fields, sp_scrut = scrut_spec c_arity scrut in
+                 let sp_matrix = matrix_spec c fields scrut_hd matrix in
+                 let sp_def = def_spec c fields scrut_hd def in
+                 let expr, summ = process_matrix sp_scrut sp_matrix ex sp_def sp_ctx k in
+                 let expr =
+                   List.fold_right2
+                     (fun field i acc -> make_let_nonrec field (access scrut_hd i) acc)
+                     fields
+                     (List.init c_arity (fun i -> i))
+                     expr
+                 in
+                 (c, expr) :: bs, summary_union s (ExitMap.map ctx_col summ)))
             available
             ([], ExitMap.empty)
         in
@@ -1146,25 +1149,28 @@ let anf =
                 (fun c (bs, s) ->
                    let probe = constr_set_wild c in
                    let q_c = ctx_extract probe ctx in
-                   let q_left = List.map (fun (_, r) -> [], r) q_c in
-                   let handler =
-                     List.find_opt
-                       (fun (matr, _) ->
-                          ctx_intersect q_left (List.map (fun (p, _, _) -> [], p) matr)
-                          != [])
-                       def
-                   in
-                   match handler with
-                   | None ->
-                     (match c with
-                      (* Syntetic branch to match failure for null-arity constr, 
+                   if q_c = []
+                   then bs, s
+                   else (
+                     let q_left = List.map (fun (_, r) -> [], r) q_c in
+                     let handler =
+                       List.find_opt
+                         (fun (matr, _) ->
+                            ctx_intersect q_left (List.map (fun (p, _, _) -> [], p) matr)
+                            != [])
+                         def
+                     in
+                     match handler with
+                     | None ->
+                       (match c with
+                        (* Syntetic branch to match failure for null-arity constr, 
                          which prevents further attempts to get his tag *)
-                      | Typedtree.Tpat_constr _ when constr_arity c = 0 ->
-                        (c, EComplex match_failure) :: bs, s
-                      | _ -> bs, s)
-                   | Some (_, e_lbl) ->
-                     ( (c, EComplex (CExit (e_lbl, []))) :: bs
-                     , summary_union s (ExitMap.singleton e_lbl q_c) ))
+                        | Typedtree.Tpat_constr _ when constr_arity c = 0 ->
+                          (c, EComplex match_failure) :: bs, s
+                        | _ -> bs, s)
+                     | Some (_, e_lbl) ->
+                       ( (c, EComplex (CExit (e_lbl, []))) :: bs
+                       , summary_union s (ExitMap.singleton e_lbl q_c) )))
                 missing
                 ([], ExitMap.empty)
             in
@@ -1244,6 +1250,17 @@ let anf =
                | Some e -> e
                | None -> failwiths "Empty parts")
             , acc_summ )
+          | (_, Some hd_lbl) :: tl when ctx = [] ->
+            let acc_summ = ExitMap.remove hd_lbl acc_summ in
+            let next_ctx =
+              match tl with
+              | (_, Some e_lbl) :: _ ->
+                (match ExitMap.find_opt e_lbl acc_summ with
+                 | Some c -> c
+                 | None -> [])
+              | _ -> []
+            in
+            loop tl acc_expr acc_summ next_ctx
           | (hd, hd_lbl) :: tl ->
             let later_def =
               List.filter_map

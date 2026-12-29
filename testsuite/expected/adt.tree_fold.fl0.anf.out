@@ -1,79 +1,89 @@
 let rec fold_infix f acc tree =
+  (catch
   (if (tree = 0)
   then acc
-  else let temp15 = block_tag tree  in
-       (if (temp15 = 1)
-       then let temp11 = block_nth tree 0 in
-            let temp12 = block_nth temp11 0 in
-            let temp13 = block_nth temp11 1 in
-            let temp14 = block_nth temp11 2 in
-            let temp5 = fold_infix f acc temp13 in
-            let temp6 = f temp5  in
-            let temp7 = temp6 temp12  in
-            fold_infix f temp7 temp14
+  else let tag14 = block_tag tree  in
+       (if (tag14 = 1)
+       then let field2 = block_nth tree 0 in
+            let field3 = block_nth field2 0 in
+            let field4 = block_nth field2 1 in
+            let field5 = block_nth field2 2 in
+            let temp9 = fold_infix f acc field4 in
+            let temp10 = f temp9  in
+            let temp11 = temp10 field3  in
+            fold_infix f temp11 field5
        else match_failure 666 ))
+  with (1) match_failure 666 )
 let __lifted_let_1_max_int a b =
-  let temp18 = (a < b) in
-  (if temp18
+  let temp17 = (a < b) in
+  (if temp17
   then b
   else a)
 let tree_max_int tree =
+  (catch
   (if (tree = 0)
   then Constr_1
-  else let temp31 = block_tag tree  in
-       (if (temp31 = 1)
-       then let temp27 = block_nth tree 0 in
-            let temp28 = block_nth temp27 0 in
-            let temp29 = block_nth temp27 1 in
-            let temp30 = block_nth temp27 2 in
-            let temp24 = fold_infix __lifted_let_1_max_int temp28 tree in
-            (Constr_0 temp24)
+  else let tag29 = block_tag tree  in
+       (if (tag29 = 1)
+       then let field20 = block_nth tree 0 in
+            let field21 = block_nth field20 0 in
+            let field22 = block_nth field20 1 in
+            let field23 = block_nth field20 2 in
+            let temp26 = fold_infix __lifted_let_1_max_int field21 tree in
+            (Constr_0 temp26)
        else match_failure 666 ))
+  with (2) match_failure 666 )
 let main =
+  let temp32 = Constr_0 in
+  let temp33 = Constr_0 in
   let temp34 = Constr_0 in
-  let temp35 = Constr_0 in
-  let temp36 = Constr_0 in
-  let temp37 = (6, temp35, temp36) in
-    let temp38 = (Constr_1 temp37) in
-    let temp39 = (5, temp34, temp38) in
-      let temp40 = (Constr_1 temp39) in
-      let temp41 = Constr_0 in
-      let temp42 = (4, temp40, temp41) in
-        let temp43 = (Constr_1 temp42) in
-        let temp44 = Constr_0 in
-        let temp45 = (3, temp43, temp44) in
-          let temp46 = (Constr_1 temp45) in
+  let temp35 = (6, temp33, temp34) in
+    let temp36 = (Constr_1 temp35) in
+    let temp37 = (5, temp32, temp36) in
+      let temp38 = (Constr_1 temp37) in
+      let temp39 = Constr_0 in
+      let temp40 = (4, temp38, temp39) in
+        let temp41 = (Constr_1 temp40) in
+        let temp42 = Constr_0 in
+        let temp43 = (3, temp41, temp42) in
+          let temp44 = (Constr_1 temp43) in
+          let temp45 = Constr_0 in
+          let temp46 = Constr_0 in
           let temp47 = Constr_0 in
-          let temp48 = Constr_0 in
-          let temp49 = Constr_0 in
-          let temp50 = (8, temp48, temp49) in
-            let temp51 = (Constr_1 temp50) in
-            let temp52 = (7, temp47, temp51) in
-              let temp53 = (Constr_1 temp52) in
-              let temp54 = (2, temp46, temp53) in
-                let temp55 = (Constr_1 temp54) in
+          let temp48 = (8, temp46, temp47) in
+            let temp49 = (Constr_1 temp48) in
+            let temp50 = (7, temp45, temp49) in
+              let temp51 = (Constr_1 temp50) in
+              let temp52 = (2, temp44, temp51) in
+                let temp53 = (Constr_1 temp52) in
+                let temp54 = Constr_0 in
+                let temp55 = Constr_0 in
                 let temp56 = Constr_0 in
-                let temp57 = Constr_0 in
-                let temp58 = Constr_0 in
-                let temp59 = (12, temp57, temp58) in
-                  let temp60 = (Constr_1 temp59) in
-                  let temp61 = Constr_0 in
-                  let temp62 = (11, temp60, temp61) in
-                    let temp63 = (Constr_1 temp62) in
-                    let temp64 = (10, temp56, temp63) in
-                      let temp65 = (Constr_1 temp64) in
-                      let temp66 = Constr_0 in
-                      let temp67 = (9, temp65, temp66) in
-                        let temp68 = (Constr_1 temp67) in
-                        let temp69 = (1, temp55, temp68) in
-                          let temp70 = (Constr_1 temp69) in
-                          let temp71 = tree_max_int temp70  in
-                          let temp80 = block_tag temp71  in
-                          (if (temp80 = 0)
-                          then let temp78 = block_nth temp71 0 in
-                               (if (temp78 = 12)
-                               then printf "test passed" 
-                               else let temp74 = printf "test failed"  in
-                                    exit 1 )
-                          else let temp74 = printf "test failed"  in
-                               exit 1 )
+                let temp57 = (12, temp55, temp56) in
+                  let temp58 = (Constr_1 temp57) in
+                  let temp59 = Constr_0 in
+                  let temp60 = (11, temp58, temp59) in
+                    let temp61 = (Constr_1 temp60) in
+                    let temp62 = (10, temp54, temp61) in
+                      let temp63 = (Constr_1 temp62) in
+                      let temp64 = Constr_0 in
+                      let temp65 = (9, temp63, temp64) in
+                        let temp66 = (Constr_1 temp65) in
+                        let temp67 = (1, temp53, temp66) in
+                          let temp68 = (Constr_1 temp67) in
+                          let temp69 = tree_max_int temp68  in
+                          (catch
+                          (catch
+                          (if (temp69 = 1)
+                          then exit 4
+                          else let tag75 = block_tag temp69  in
+                               (if (tag75 = 0)
+                               then let field71 = block_nth temp69 0 in
+                                    (if (field71 = 12)
+                                    then printf "test passed" 
+                                    else exit 4)
+                               else match_failure 666 ))
+                          with (4)
+                          let temp78 = printf "test failed"  in
+                          exit 1 )
+                          with (3) match_failure 666 )
