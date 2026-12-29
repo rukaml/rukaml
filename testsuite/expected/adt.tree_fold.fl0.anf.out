@@ -1,5 +1,4 @@
 let rec fold_infix f acc tree =
-  (catch
   (if (tree = 0)
   then acc
   else let tag14 = block_tag tree  in
@@ -13,14 +12,12 @@ let rec fold_infix f acc tree =
             let temp11 = temp10 field3  in
             fold_infix f temp11 field5
        else match_failure 666 ))
-  with (1) match_failure 666 )
 let __lifted_let_1_max_int a b =
   let temp17 = (a < b) in
   (if temp17
   then b
   else a)
 let tree_max_int tree =
-  (catch
   (if (tree = 0)
   then Constr_1
   else let tag29 = block_tag tree  in
@@ -32,7 +29,6 @@ let tree_max_int tree =
             let temp26 = fold_infix __lifted_let_1_max_int field21 tree in
             (Constr_0 temp26)
        else match_failure 666 ))
-  with (2) match_failure 666 )
 let main =
   let temp32 = Constr_0 in
   let temp33 = Constr_0 in
@@ -73,7 +69,6 @@ let main =
                           let temp68 = (Constr_1 temp67) in
                           let temp69 = tree_max_int temp68  in
                           (catch
-                          (catch
                           (if (temp69 = 1)
                           then exit 4
                           else let tag75 = block_tag temp69  in
@@ -86,4 +81,3 @@ let main =
                           with (4)
                           let temp78 = printf "test failed"  in
                           exit 1 )
-                          with (3) match_failure 666 )

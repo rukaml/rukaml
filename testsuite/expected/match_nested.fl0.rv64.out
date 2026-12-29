@@ -154,22 +154,22 @@ main:
   ld t0, 136(sp)
   addi t0, t0, 0
   li t1, 1
-  beq t0, t1, lab_then_41
+  beq t0, t1, lab_then_40
   ld a0, 136(sp)
   call rukaml_tag0
   sd a0, 16(sp) # got tag of 'x'
   ld t0, 16(sp)
   addi t0, t0, 0
   li t1, 0
-  beq t0, t1, lab_then_43
+  beq t0, t1, lab_then_42
   addi sp, sp, -16
   sd ra, (sp)
   li a0, 0
   call rukaml_match_failure
   ld ra, (sp)
   addi sp, sp, 16
-  beq zero, zero, lab_fin_44
-lab_then_43:
+  beq zero, zero, lab_fin_43
+lab_then_42:
   ld t0, 136(sp)
   addi a1, t0, 0
 # block_nth: from = 'x'
@@ -179,7 +179,7 @@ lab_then_43:
   ld t0, 40(sp)
   addi t0, t0, 0
   li t1, 0
-  beq t0, t1, lab_then_47
+  beq t0, t1, lab_then_46
   ld t0, 40(sp)
   addi a1, t0, 0
 # block_nth: from = 'field11'
@@ -195,22 +195,22 @@ lab_then_43:
   ld t0, 120(sp)
   addi t0, t0, 0
   li t1, 1
-  beq t0, t1, lab_then_50
+  beq t0, t1, lab_then_48
   ld a0, 120(sp)
   call rukaml_tag0
   sd a0, 24(sp) # got tag of 'z'
   ld t0, 24(sp)
   addi t0, t0, 0
   li t1, 0
-  beq t0, t1, lab_then_52
+  beq t0, t1, lab_then_50
   addi sp, sp, -16
   sd ra, (sp)
   li a0, 0
   call rukaml_match_failure
   ld ra, (sp)
   addi sp, sp, 16
-  beq zero, zero, lab_fin_53
-lab_then_52:
+  beq zero, zero, lab_fin_51
+lab_then_50:
   ld t0, 120(sp)
   addi a1, t0, 0
 # block_nth: from = 'z'
@@ -220,44 +220,26 @@ lab_then_52:
   li a0, 4
   call rukaml_print_int
   mv a0, zero
-lab_fin_53:
-  beq zero, zero, lab_fin_51
-lab_then_50:
+lab_fin_51:
+  beq zero, zero, lab_fin_49
+lab_then_48:
   li a0, 3
   call rukaml_print_int
   mv a0, zero
-lab_fin_51:
-  j catch_end_49
-handler_2:
-  addi sp, sp, -16
-  sd ra, (sp)
-  li a0, 0
-  call rukaml_match_failure
-  ld ra, (sp)
-  addi sp, sp, 16
-catch_end_49:
-  beq zero, zero, lab_fin_48
-lab_then_47:
+lab_fin_49:
+  beq zero, zero, lab_fin_47
+lab_then_46:
   li a0, 2
   call rukaml_print_int
   mv a0, zero
-lab_fin_48:
-lab_fin_44:
-  beq zero, zero, lab_fin_42
-lab_then_41:
+lab_fin_47:
+lab_fin_43:
+  beq zero, zero, lab_fin_41
+lab_then_40:
   li a0, 1
   call rukaml_print_int
   mv a0, zero
-lab_fin_42:
-  j catch_end_40
-handler_1:
-  addi sp, sp, -16
-  sd ra, (sp)
-  li a0, 0
-  call rukaml_match_failure
-  ld ra, (sp)
-  addi sp, sp, 16
-catch_end_40:
+lab_fin_41:
   beq zero, zero, lab_fin_39
 lab_then_38:
   li a0, 0

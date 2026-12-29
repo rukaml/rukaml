@@ -9,11 +9,9 @@
   > EOF
   let main =
     let temp1 = (1, 2) in
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (field3 + field4)
-      with (1) match_failure 666 )
 
   $ run << EOF
   > let main =
@@ -47,7 +45,6 @@
   let main =
     let temp1 = (1, true) in
       (catch
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (if (field3 = 1)
@@ -56,7 +53,6 @@
            else exit 2)
       else exit 2)
       with (2) 0)
-      with (1) match_failure 666 )
 
   $ run << EOF
   > let main =
@@ -67,7 +63,6 @@
   let main =
     let temp1 = (1, true) in
       (catch
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (if (field3 = 1)
@@ -76,7 +71,6 @@
            else exit 2)
       else exit 2)
       with (2) 0)
-      with (1) match_failure 666 )
 
   $ run << EOF
   > let main =
@@ -86,7 +80,6 @@
   > EOF
   let main =
     let temp1 = (1, true) in
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (catch
@@ -96,7 +89,6 @@
            else exit 2)
       else exit 2)
       with (2) 0)
-      with (1) match_failure 666 )
 #
 
 # non exhausive
@@ -176,14 +168,12 @@
   > EOF
   let main =
     let temp1 = 1 in
-    (catch
     (catch (if (temp1 = 1)
            then 1
            else (if (temp1 = 2)
                 then 2
                 else exit 2))
     with (2) 3)
-    with (1) match_failure 666 )
 
   $ run << EOF
   > let main =
@@ -197,7 +187,6 @@
   > EOF
   let main =
     let temp1 = (1, 2) in
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (catch
@@ -207,7 +196,6 @@
            else exit 3)
       else exit 3)
       with (3) 2)
-      with (1) match_failure 666 )
 #
 
   $ run << EOF
@@ -220,7 +208,6 @@
   > EOF
   let main =
     let temp1 = (1, true) in
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (catch
@@ -238,7 +225,6 @@
                then 2
                else exit 4))
       with (4) 3)
-      with (1) match_failure 666 )
 
   $ run << EOF
   > let main =
@@ -296,7 +282,6 @@
   > EOF
   let main =
     let temp1 = (1, true) in
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (catch
@@ -314,7 +299,6 @@
                then 2
                else exit 4))
       with (4) 3)
-      with (1) match_failure 666 )
 
   $ run << EOF
   > let main =
@@ -325,7 +309,6 @@
   > EOF
   let main =
     let temp1 = (1, true) in
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (catch
@@ -341,7 +324,6 @@
       with (3) (if field4
                then (field3 = 1)
                else 0)))
-      with (1) match_failure 666 )
 
 
   $ run << EOF
@@ -354,7 +336,6 @@
     let temp1 = Constr_0 in
     let temp2 = (Constr_1 (2, temp1)) in
     let temp3 = (Constr_1 (1, temp2)) in
-    (catch
     (if (temp3 = 0)
     then 0
     else let tag7 = block_tag temp3  in
@@ -363,7 +344,6 @@
               let field6 = block_nth temp3 1 in
               1
          else match_failure 666 ))
-    with (1) match_failure 666 )
 
   $ run << EOF
   > let main =
@@ -400,7 +380,6 @@
   let main =
     let temp1 = (true, false) in
       (catch
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (catch (if (field4 = 0)
@@ -410,7 +389,6 @@
                then 2
                else exit 2))
       with (2) 3)
-      with (1) match_failure 666 )
 
 
   $ run << EOF
@@ -422,14 +400,12 @@
   > EOF
   let main =
     let temp1 = (true, false) in
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (catch (if (field4 = 0)
              then 1
              else exit 3)
       with (3) 2)
-      with (1) match_failure 666 )
 
 
   $ run << EOF
@@ -443,7 +419,6 @@
   let main =
     let temp1 = (true, false) in
       (catch
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (catch (if (field4 = 0)
@@ -456,7 +431,6 @@
            then 3
            else exit 2)))
       with (2) 4)
-      with (1) match_failure 666 )
 
   $ run << EOF
   > let main =
@@ -469,7 +443,6 @@
     let temp2 = (Constr_1 (false, temp1)) in
     let temp3 = (Constr_1 (true, temp2)) in
     (catch
-    (catch
     (if (temp3 = 0)
     then 0
     else let tag5 = block_tag temp3  in
@@ -477,7 +450,6 @@
          then exit 2
          else match_failure 666 ))
     with (2) 1)
-    with (1) match_failure 666 )
 
 
   $ run << EOF
@@ -491,7 +463,6 @@
     let temp1 = Constr_0 in
     let temp2 = (Constr_1 (false, temp1)) in
     let temp3 = (Constr_1 (true, temp2)) in
-    (catch
     (catch
     (if (temp3 = 0)
     then 0
@@ -507,7 +478,6 @@
                    else match_failure 666 ))
          else match_failure 666 ))
     with (2) 2)
-    with (1) match_failure 666 )
 
 
 
@@ -521,7 +491,6 @@
     let temp1 = Constr_0 in
     let temp2 = (Constr_1 (1, temp1)) in
     (catch
-    (catch
     (if (temp2 = 0)
     then 1
     else let tag4 = block_tag temp2  in
@@ -529,7 +498,6 @@
          then exit 2
          else match_failure 666 ))
     with (2) 0)
-    with (1) match_failure 666 )
 
   $ run << EOF
   > let main =
@@ -556,14 +524,12 @@
   > EOF
   let main =
     let temp1 = 1 in
-    (catch
     (catch (if (temp1 = 1)
            then 1
            else (if (temp1 = 2)
                 then 2
                 else exit 2))
     with (2) 3)
-    with (1) match_failure 666 )
 
 
   $ run << EOF
@@ -601,7 +567,6 @@
   >   | B -> 1
   > EOF
   let f x =
-    (catch
     (if (x = 0)
     then 0
     else (if (x = 1)
@@ -614,7 +579,6 @@
                    then let field2 = block_nth x 0 in
                         (field2 + 3)
                    else match_failure 666 ))))
-    with (1) match_failure 666 )
 
 
   $ run << EOF
@@ -653,7 +617,6 @@
   > EOF
   let f x =
     (catch
-    (catch
     (if (x = 0)
     then 1
     else let tag2 = block_tag x  in
@@ -661,7 +624,6 @@
          then exit 2
          else match_failure 666 ))
     with (2) 2)
-    with (1) match_failure 666 )
 
 
   $ run << EOF
@@ -677,7 +639,6 @@
   >   | B -> 4
   > EOF
   let f x =
-    (catch
     (if (x = 1)
     then 4
     else let tag5 = block_tag x  in
@@ -688,7 +649,6 @@
                      else exit 2)
               with (2) 2)
          else match_failure 666 ))
-    with (1) match_failure 666 )
 
 
   $ run << EOF
@@ -704,7 +664,6 @@
   >   | B -> 4
   > EOF
   let f x =
-    (catch
     (if (x = 1)
     then 4
     else let tag7 = block_tag x  in
@@ -718,7 +677,6 @@
                    else exit 2))
               with (2) (field2 + 3))
          else match_failure 666 ))
-    with (1) match_failure 666 )
 
 
   $ run << EOF
@@ -737,7 +695,6 @@
   >   | (_, D) -> 3
   let f x y =
     let temp1 = (x, y) in
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (catch
@@ -749,4 +706,3 @@
       with (3) (if (field4 = 1)
                then 3
                else match_failure 666 ))
-      with (1) match_failure 666 )

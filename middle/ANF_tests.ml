@@ -164,7 +164,6 @@ let%expect_test "Check string literal is put to separate let" =
     {|
     let __lifted_let_4_is_keyword s =
       (catch
-      (catch
       let temp3 = (s = "true") in
       (if temp3
       then 1
@@ -173,7 +172,6 @@ let%expect_test "Check string literal is put to separate let" =
            then 1
            else exit 2))
       with (2) 0)
-      with (1) match_failure 666 )
     let main =
       0
     |}];

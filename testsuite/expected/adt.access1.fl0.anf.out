@@ -2,7 +2,6 @@ let pp_int oc n =
   let temp2 = fprintf oc "%d" in
   temp2 n 
 let rec pp_my_list1 oc pp_item ls =
-  (catch
   (if (ls = 0)
   then 0
   else let tag13 = block_tag ls  in
@@ -13,7 +12,6 @@ let rec pp_my_list1 oc pp_item ls =
             let temp8 = temp7 field5  in
             pp_my_list1 oc pp_item field6
        else match_failure 666 ))
-  with (1) match_failure 666 )
 let () =
   let temp16 = pp_my_list1 stdout  in
   let temp17 = temp16 pp_int  in
@@ -26,7 +24,6 @@ let () =
   let temp24 = temp17 temp23  in
   temp24
 let rec pp_my_list2 oc pp_item ls =
-  (catch
   (if (ls = 0)
   then 0
   else let tag35 = block_tag ls  in
@@ -38,7 +35,6 @@ let rec pp_my_list2 oc pp_item ls =
             let temp30 = temp29 field27  in
             pp_my_list2 oc pp_item field28
        else match_failure 666 ))
-  with (2) match_failure 666 )
 let () =
   let temp38 = pp_my_list2 stdout  in
   let temp39 = temp38 pp_int  in

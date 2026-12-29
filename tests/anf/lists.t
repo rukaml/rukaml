@@ -10,7 +10,6 @@
   > EOF
   let is_empty ls =
     (catch
-    (catch
     (if (ls = 0)
     then 0
     else let tag2 = block_tag ls  in
@@ -18,7 +17,6 @@
          then exit 2
          else match_failure 666 ))
     with (2) 1)
-    with (1) match_failure 666 )
 
   $ run << EOF
   > let rec len ls =
@@ -27,7 +25,6 @@
   >   | _ :: xs -> 1 + len xs
   > EOF
   let rec len ls =
-    (catch
     (if (ls = 0)
     then 0
     else let tag6 = block_tag ls  in
@@ -37,7 +34,6 @@
               let temp4 = len field3  in
               (1 + temp4)
          else match_failure 666 ))
-    with (1) match_failure 666 )
 
 
   $ run << EOF
@@ -82,7 +78,6 @@
   let rec equal item_eq a b =
     let temp1 = (a, b) in
       (catch
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (if (field3 = 0)
@@ -110,7 +105,6 @@
                      else match_failure 666 ))
            else match_failure 666 ))
       with (2) 0)
-      with (1) match_failure 666 )
 
 
   $ run << EOF
@@ -156,7 +150,6 @@
   > EOF
   let rec join xs ys =
     let temp1 = (xs, ys) in
-      (catch
       let field3 = block_nth temp1 0 in
       let field4 = block_nth temp1 1 in
       (catch
@@ -180,7 +173,6 @@
       with (2) (if (field4 = 0)
                then Constr_0
                else match_failure 666 ))
-      with (1) match_failure 666 )
 
 
   $ run << EOF
@@ -211,7 +203,6 @@
     __lifted_let_1_aux ls temp6
   let rec __lifted_let_2_aux xs ys =
     let temp8 = (xs, ys) in
-      (catch
       let field10 = block_nth temp8 0 in
       let field11 = block_nth temp8 1 in
       (if (field10 = 0)
@@ -223,7 +214,6 @@
                 let temp15 = (Constr_1 (field12, field11)) in
                 __lifted_let_2_aux field13 temp15
            else match_failure 666 ))
-      with (1) match_failure 666 )
   let cat xs ys =
     let temp20 = rev xs  in
     __lifted_let_2_aux temp20 ys

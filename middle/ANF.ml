@@ -1301,13 +1301,15 @@ let anf =
       let fail_e = fresh_exit_label () in
       let fail_matrix = [ [ Typedtree.Tpat_any ], [], Typedtree.TUnit ] in
       let init_ctx = [ [], [ Typedtree.Tpat_any ] ] in
-      let expr, _ =
+      let expr, summ =
         process_matrix [ AVar fresh ] matrix Partial [ fail_matrix, fail_e ] init_ctx k
       in
-      make_let_nonrec
-        fresh
-        (CAtom scrut)
-        (EComplex (CCatch (expr, fail_e, EComplex match_failure)))
+      let expr =
+        if ExitMap.mem fail_e summ
+        then EComplex (CCatch (expr, fail_e, EComplex match_failure))
+        else expr
+      in
+      make_let_nonrec fresh (CAtom scrut) expr
     in
     helper scrutinee k
   in
