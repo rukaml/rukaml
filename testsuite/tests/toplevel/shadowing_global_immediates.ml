@@ -1,6 +1,6 @@
 (*
    test
-  (targets amd64)
+  (targets llvm amd64)
   (run (stdout
     "rukaml_print_int 10"
     "rukaml_print_int 20"

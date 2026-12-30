@@ -145,25 +145,10 @@ template <typename F> static uint64_t addr_of(F f) {
   return (uint64_t)(uintptr_t)f;
 }
 
-// Must match declare_primitive in back/llvm/LLVM_impl.ml and the definitions
-// in rukaml_stdlib.c.
+// Generated from LLVM_impl.runtime_decls by gen_runtime_syms (see dune);
+// JIT-only symbols are appended by the generator.
 static const std::vector<std::pair<std::string, uint64_t>> k_runtime_syms = {
-    {"myputc", addr_of(&myputc)},
-    {"rukaml_apply0", addr_of(&rukaml_apply0)},
-    {"rukaml_apply1", addr_of(&rukaml_apply1)},
-    {"rukaml_apply2", addr_of(&rukaml_apply2)},
-    {"rukaml_apply3", addr_of(&rukaml_apply3)},
-    {"rukaml_apply4", addr_of(&rukaml_apply4)},
-    {"rukaml_alloc_pair", addr_of(&rukaml_alloc_pair)},
-    {"rukaml_alloc_array", addr_of(&rukaml_alloc_array)},
-    {"rukaml_field", addr_of(&rukaml_field)},
-    {"rukaml_alloc_closure", addr_of(&rukaml_alloc_closure)},
-    {"rukaml_applyN", addr_of(&rukaml_applyN)},
-    {"rukaml_prof_tick", addr_of(&rukaml_prof_tick)},
-    {"rukaml_prof_dump", addr_of(&rukaml_prof_dump)},
-    {"rukaml_jit_hot", addr_of(&rukaml_jit_hot)},
-    {"rukaml_prof_args", addr_of(&rukaml_prof_args)},
-    {"rukaml_prof_site", addr_of(&rukaml_prof_site)},
+#include "runtime_syms.inc"
 };
 
 extern "C" CAMLprim value rukaml_orc_create(value unit) {

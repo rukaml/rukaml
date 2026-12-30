@@ -61,14 +61,15 @@ let test_anf ?(simplify = false) ?(print_before = false) text =
   let ( let* ) x f = Result.bind x f in
   match
     let* stru = Frontend.Parsing.parse_value_bindings text in
-    let vbs = CConv.structure (List.map (fun x -> Parsetree.Pstr_value x) stru) in
+    let* vbs =
+      CConv.structure stru
+      |> Result.map_error (function #CConv.error as e ->
+          (e :> [ Parsing.error | Inferencer.error | CConv.error ]))
+    in
     let* _env, stru_typed =
       Inferencer.structure Typedtree.empty_table vbs
-      |> Result.map_error (function
-          (* | #Frontend.Parsing.error as e ->
-          (e :> [ Frontend.Parsing.error | Inferencer.error ]) *)
-          | #Inferencer.error as e
-          -> (e :> [ Parsing.error | Inferencer.error ]))
+      |> Result.map_error (function #Inferencer.error as e ->
+          (e :> [ Parsing.error | Inferencer.error ]))
     in
     let anf = anf_stru stru_typed in
     if print_before
@@ -91,7 +92,7 @@ let%expect_test "CPS factorial" =
     else fack (n-1) (fun p -> k (p*n)) |};
   [%expect
     {|
-    let __lifted_lam_1 n k p =
+    let rec __lifted_lam_1 n k p =
       let temp1 = (p * n) in
       let temp2 = k temp1  in
       temp2

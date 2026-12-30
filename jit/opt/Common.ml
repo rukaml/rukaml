@@ -119,23 +119,32 @@ let is_named ins fn_name =
   && Llvm.value_name (Llvm.operand ins (Llvm.num_operands ins - 1)) = fn_name
 ;;
 
+(** Args of a [rukaml_applyN(cl, argc, a0..a4, extra)] call with constant
+    [argc <= 5]; returns the closure and the applied args. *)
+let apply_call_parts ins =
+  match Llvm.int64_of_const (Llvm.operand ins 1) with
+  | Some n when n >= 0L && n <= 5L ->
+    let n = Int64.to_int n in
+    Some (Llvm.operand ins 0, Array.init n (fun i -> Llvm.operand ins (2 + i)))
+  | _ -> None
+;;
+
 (** Follows a [rukaml_alloc_closure -> rukaml_applyN -> ...] chain from [start];
     returns its head, the flattened args and the chain. *)
 let walk start =
   let rec go cur args chain =
-    (* operands: closure, arg count, args..., callee *)
-    let n_args = Llvm.num_operands cur - 3 in
-    if n_args < 1
-    then None
-    else (
-      let here = Array.init n_args (fun i -> Llvm.operand cur (2 + i)) in
-      let args = Array.append here args in
-      let prev = Llvm.operand cur 0 in
-      if is_named prev "rukaml_applyN"
-      then go prev args (prev :: chain)
-      else if is_named prev "rukaml_alloc_closure"
-      then Some (prev, args, chain)
-      else None)
+    match apply_call_parts cur with
+    | None -> None
+    | Some (prev, here) ->
+      if Array.length here < 1
+      then None
+      else (
+        let args = Array.append here args in
+        if is_named prev "rukaml_applyN"
+        then go prev args (prev :: chain)
+        else if is_named prev "rukaml_alloc_closure"
+        then Some (prev, args, chain)
+        else None)
   in
   go start [||] []
 ;;
@@ -143,16 +152,16 @@ let walk start =
 (** Like [walk], but the chain root may be any non-[rukaml_applyN] value. *)
 let walk_any start =
   let rec go cur args intermediates =
-    let n_args = Llvm.num_operands cur - 3 in
-    if n_args < 1
-    then None
-    else (
-      let here = Array.init n_args (fun i -> Llvm.operand cur (2 + i)) in
-      let args = Array.append here args in
-      let prev = Llvm.operand cur 0 in
-      if is_named prev "rukaml_applyN"
-      then go prev args (prev :: intermediates)
-      else Some (prev, args, intermediates))
+    match apply_call_parts cur with
+    | None -> None
+    | Some (prev, here) ->
+      if Array.length here < 1
+      then None
+      else (
+        let args = Array.append here args in
+        if is_named prev "rukaml_applyN"
+        then go prev args (prev :: intermediates)
+        else Some (prev, args, intermediates))
   in
   go start [||] []
 ;;
@@ -219,6 +228,12 @@ let extract_callee_name v =
   else ""
 ;;
 
+let strip_any name =
+  if Filename.check_suffix name "$any"
+  then Filename.chop_suffix name "$any"
+  else name
+;;
+
 (** The function allocated by `call ... rukaml_alloc_closure ...`, i.e. its
     first argument, when the arity matches. *)
 let target_of m alloc =
@@ -226,7 +241,7 @@ let target_of m alloc =
   then None
   else
     let* arity = Llvm.int64_of_const (Llvm.operand alloc 1) in
-    let fn_name = extract_callee_name (Llvm.operand alloc 0) in
+    let fn_name = strip_any (extract_callee_name (Llvm.operand alloc 0)) in
     if fn_name = ""
     then None
     else (

@@ -54,7 +54,13 @@ let build_ic_helper ctx m ~ic_name ~callee_fn ~argsc ~miss_arr_ty ~miss_glob ~fu
   let slow_bb = Llvm.append_block ctx "ic_slow" ic_fn in
   let cl_val = Llvm.param ic_fn 0 in
   let call_args = Array.init argsc (fun i -> Llvm.param ic_fn (1 + i)) in
-  (* entry: check cl->code == callee_fn and shape_at_offset_8 == argsc *)
+  let callee_name = Llvm.value_name callee_fn in
+  let callee_any =
+    match Llvm.lookup_function (callee_name ^ "$any") m with
+    | Some fn -> fn
+    | None -> callee_fn
+  in
+  (* entry: check cl->code == callee$any and shape_at_offset_8 == argsc *)
   let b_ent = Llvm.builder_at_end ctx entry_bb in
   let cl_ptr = Llvm.build_inttoptr cl_val ptr_ty "" b_ent in
   let code_ptr = Llvm.build_load ptr_ty cl_ptr "" b_ent in
@@ -64,7 +70,7 @@ let build_ic_helper ctx m ~ic_name ~callee_fn ~argsc ~miss_arr_ty ~miss_glob ~fu
   in
   let shape_val = Llvm.build_load i64_ty shape_ptr "" b_ent in
   Llvm.set_alignment 4 shape_val;
-  let ok_code = Llvm.build_icmp Llvm.Icmp.Eq code_ptr callee_fn "" b_ent in
+  let ok_code = Llvm.build_icmp Llvm.Icmp.Eq code_ptr callee_any "" b_ent in
   let ok_shape =
     Llvm.build_icmp Llvm.Icmp.Eq shape_val (Llvm.const_int i64_ty argsc) "" b_ent
   in
@@ -94,9 +100,40 @@ let build_ic_helper ctx m ~ic_name ~callee_fn ~argsc ~miss_arr_ty ~miss_glob ~fu
        false
        ""
        b_slow);
-  let apply_ty = Llvm.var_arg_function_type i64_ty [| i64_ty; i64_ty |] in
-  let apply_fn = Llvm.declare_function "rukaml_applyN" apply_ty m in
-  let apply_operands = Array.append [| cl_val; Llvm.const_int i64_ty argsc |] call_args in
+  let apply_ty = Llvm.function_type i64_ty (Array.make 8 i64_ty) in
+  let apply_fn =
+    match Llvm.lookup_function "rukaml_applyN" m with
+    | Some f -> f
+    | None -> Llvm.declare_function "rukaml_applyN" apply_ty m
+  in
+  let arg_at i = if i < argsc then call_args.(i) else zero in
+  let extra =
+    if argsc <= 5
+    then zero
+    else (
+      let rest = Array.sub call_args 5 (argsc - 5) in
+      let arr_ty = Llvm.array_type i64_ty (Array.length rest) in
+      let alloca = Llvm.build_alloca arr_ty "" b_slow in
+      Array.iteri
+        (fun i v ->
+           let elem =
+             Llvm.build_gep arr_ty alloca [| zero; Llvm.const_int i64_ty i |] "" b_slow
+           in
+           ignore (Llvm.build_store v elem b_slow))
+        rest;
+      Llvm.build_ptrtoint alloca i64_ty "" b_slow)
+  in
+  let apply_operands =
+    [| cl_val
+     ; Llvm.const_int i64_ty argsc
+     ; arg_at 0
+     ; arg_at 1
+     ; arg_at 2
+     ; arg_at 3
+     ; arg_at 4
+     ; extra
+    |]
+  in
   let r_slow = Llvm.build_call apply_ty apply_fn apply_operands "" b_slow in
   ignore (Llvm.build_ret r_slow b_slow);
   ic_fty, ic_fn
@@ -332,6 +369,8 @@ let build_delta
             let name = Llvm.value_name fn in
             if name = ver_name
             then Llvm.set_linkage Llvm.Linkage.External fn
+            else if Filename.check_suffix name "$any"
+            then Llvm.set_linkage Llvm.Linkage.Available_externally fn
             else if
               String.contains name '$'
               || (String.length name >= 5 && String.sub name 0 5 = "__ic_")
@@ -401,7 +440,13 @@ let run_online
        Array.iter
          (fun (info : Tier0.func_info) ->
             let addr = E.symbol_address eng info.name in
-            Hashtbl.replace addr_to_func addr info)
+            Hashtbl.replace addr_to_func addr info;
+            match
+              try Some (E.symbol_address eng (info.name ^ "$any")) with
+              | Failure _ -> None
+            with
+            | Some any_addr -> Hashtbl.replace addr_to_func any_addr info
+            | None -> ())
          meta.funcs;
        ignore (E.symbol_address eng "main");
        let states = Array.make n_funcs Cold in

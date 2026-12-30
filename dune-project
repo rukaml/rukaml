@@ -28,6 +28,7 @@
   dune-configurator
   base
   stdio
+  zlib
   ppx_deriving
   bisect_ppx_ng
   parsexp
@@ -40,6 +41,7 @@
   qcheck
   ppx_deriving_qcheck
   ppx_inline_test_nobase
+  ppx_expect_nobase
   (ppx_sexp_conv :build)
   ;
   (odoc :with-doc)

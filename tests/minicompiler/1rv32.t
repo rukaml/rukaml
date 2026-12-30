@@ -12,8 +12,8 @@
   
   
   GC statistics
-  Total allocations: 14574(words)
-  Currently allocated: 14574(words)
+  Total allocations: 14547(words)
+  Currently allocated: 14547(words)
   Current bank: 0
   int fact_rec(int n) {
     if ((n < 1)) {
@@ -23,8 +23,8 @@
     return (n * fact_rec((n - 1)));
   }
   GC statistics
-  Total allocations: 15288(words)
-  Currently allocated: 15288(words)
+  Total allocations: 15261(words)
+  Currently allocated: 15261(words)
   Current bank: 0
 
 
@@ -48,8 +48,8 @@
   
   
   GC statistics
-  Total allocations: 14573(words)
-  Currently allocated: 14573(words)
+  Total allocations: 14546(words)
+  Currently allocated: 14546(words)
   Current bank: 0
   .global fact_rec
   .text
@@ -128,8 +128,8 @@
   m[30] = (0x81u << 16) + 0x113u;  /* 34:   addi sp, sp, 8 */
   m[31] = (0x0u << 16) + 0x8067u;  /* 35:   ret */
   GC statistics
-  Total allocations: 24401(words)
-  Currently allocated: 24401(words)
+  Total allocations: 24374(words)
+  Currently allocated: 24374(words)
   Current bank: 0
 
 

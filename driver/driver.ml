@@ -51,7 +51,12 @@ module Compiler = struct
     (* extracts value_bindings from other structure_items to perform cps conv on it *)
     let vbs =
       let aux = function
-        | Parsetree.Pstr_value vb -> Some vb
+        | Parsetree.Pstr_value (flg, (pat, expr), []) -> Some (flg, pat, expr)
+        | Pstr_value (_, _, _ :: _) ->
+          failwiths
+            "mutually recursive bingind are not implemented %s %d"
+            __FILE__
+            __LINE__
         | _ -> None
       in
       Stdlib.List.filter_map aux stru
@@ -68,12 +73,13 @@ module Compiler = struct
     in
     let open Parsetree in
     (* merges structure items back together *)
-    let rec merge acc = function
+    let rec merge acc : _ * (rec_flag * pattern * expr) list -> _ = function
       | [], [] -> List.rev acc
       | Pstr_type td :: rest, macps_vbs -> merge (Pstr_type td :: acc) (rest, macps_vbs)
-      | Pstr_value _ :: rest, macps_vb :: macps_vbs ->
-        merge (Pstr_value macps_vb :: acc) (rest, macps_vbs)
+      | Pstr_value (_, _, []) :: rest, (flg, p, e) :: macps_vbs ->
+        merge (Pstr_value (flg, (p, e), []) :: acc) (rest, macps_vbs)
       | [], _ :: _ | Pstr_value _ :: _, [] -> assert false
+      | _ -> failwiths "not implemented. %s %d " __FILE__ __LINE__
     in
     let stru = merge [] (stru, vbs) in
     k (Parsetree stru)
@@ -89,18 +95,39 @@ module Compiler = struct
           Base.List.fold ~f:collect_from_patt ~init:acc (p1 :: p2 :: ps)
         | PConstruct (_, args) -> Base.List.fold ~f:collect_from_patt ~init:acc args
       in
-      Base.List.fold ~f:(fun acc (_rec, lhs, _rhs) -> collect_from_patt acc lhs)
+      Base.List.fold ~f:(fun acc (lhs, _rhs) -> collect_from_patt acc lhs)
     in
-    let f (globals, acc) = function
-      | Parsetree.Pstr_value vb ->
-        let stru = CConv.conv ~standart_globals:globals vb in
-        let globals = collect_globals ~init:globals stru in
-        globals, List.append acc (List.map (fun vb -> Parsetree.Pstr_value vb) stru)
-      | Parsetree.Pstr_type _ as td -> globals, List.append acc [ td ]
+    let collect_globals_in_stru ~init =
+      List.fold_left
+        (fun acc -> function
+           | Parsetree.Pstr_value (_, vb1, vbs) -> collect_globals ~init:acc (vb1 :: vbs)
+           | Pstr_type _ -> acc)
+        init
+    in
+    let f = function
+      | Error _ as e -> fun _ -> e
+      | Ok (globals, acc) ->
+        (function
+          | Parsetree.Pstr_value (flg, vb, []) ->
+            let stru = CConv.value_binding ~standart_globals:globals flg vb in
+            let globals = collect_globals ~init:globals (List.map snd stru) in
+            Ok
+              ( globals
+              , List.append
+                  acc
+                  (List.map (fun (flg, vb) -> Parsetree.Pstr_value (flg, vb, [])) stru) )
+          | Pstr_value (flg, vb1, vbs) ->
+            (match CConv.value_bindings ~standart_globals:globals flg vb1 vbs with
+             | Error _ as e -> e
+             | Ok stru ->
+               let globals = collect_globals_in_stru ~init:globals stru in
+               Ok (globals, List.append acc stru))
+          | Parsetree.Pstr_type _ as td -> Ok (globals, List.append acc [ td ]))
     in
     fun (Parsetree stru) ->
-      let _, stru = ListLabels.fold_left stru ~init:(CConv.standart_globals, []) ~f in
-      k (Parsetree stru)
+      match ListLabels.fold_left stru ~init:(Ok (CConv.standart_globals, [])) ~f with
+      | Ok (_, stru) -> k (Parsetree stru)
+      | Error err -> error "cconv error: %a" CConv.pp_error err
   ;;
 
   (** Infer parsetree to typedtree *)
@@ -130,8 +157,15 @@ module Compiler = struct
     let vbs =
       List.map
         (function
-          | ANF.ANF_vb (flg, Apat_var name, body) -> flg, Some name, body
-          | ANF.ANF_vb ((NonRecursive as flg), Apat_unit, body) -> flg, None, body
+          | ANF.ANF_vb (flg, Apat_var name, body) -> flg, [ Some name, body ]
+          | ANF.ANF_vb ((NonRecursive as flg), Apat_unit, body) -> flg, [ None, body ]
+          | ANF_vbs (flg, h, tl) ->
+            ( flg
+            , List.map
+                (function
+                  | ANF.Apat_var name, b -> Some name, b
+                  | _ -> failwiths "not implemented %s %d" __FILE__ __LINE__)
+                (h :: tl) )
           | _ -> failwiths "not implemented %s %d" __FILE__ __LINE__)
         stru
     in

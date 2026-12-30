@@ -84,7 +84,7 @@ let test_common_sites () =
     match Common.walk final with
     | Some (alloc, _, _) ->
       let n = Common.extract_callee_name (Llvm.operand alloc 0) in
-      if n <> "f" then fail "extract_callee_name = %s" n
+      if n <> "f$any" then fail "extract_callee_name = %s" n
     | None -> fail "walk found no chain");
   check ~name:"delete_site_chain" (fun () ->
     match Common.chain_site_of m ~require_const:false ~is_hot:(fun _ -> true) final with
@@ -353,9 +353,20 @@ let test_online_delta () =
 (* Engine: lifecycle and error paths *)
 let test_engine_lifecycle () =
   expect "engine name" (Engine.name = "orc");
-  List.iter
-    (fun s -> expect ("runtime symbol " ^ s) (List.mem s Engine.runtime_symbols))
-    [ "rukaml_alloc_array"; "rukaml_applyN"; "rukaml_jit_hot"; "rukaml_prof_site" ];
+  let context = Llvm.create_context () in
+  let expected =
+    LLVM_impl.runtime_symbol_names context
+    @ [ "rukaml_prof_tick"
+      ; "rukaml_prof_dump"
+      ; "rukaml_jit_hot"
+      ; "rukaml_prof_args"
+      ; "rukaml_prof_site"
+      ]
+  in
+  Llvm.dispose_context context;
+  expect
+    "runtime symbols match LLVM_impl"
+    (List.sort String.compare expected = List.sort String.compare Engine.runtime_symbols);
   let e = Engine.create () in
   let e' = Engine.create () in
   Engine.load e' (fixture "main5.ll");
@@ -411,7 +422,7 @@ let test_engine_runtime () =
     expect
       "arg profile out of range"
       (Engine.read_arg_profile e ~func_id:9999 ~arity:2 = [| None; None |]);
-    let addr = Engine.symbol_address e "f" in
+    let addr = Engine.symbol_address e "f$any" in
     expect "site profile" (Engine.read_site_profile e ~site_id:2 = Some (addr, 2, 0));
     expect "site profile unseen" (Engine.read_site_profile e ~site_id:7 = None);
     check ~name:"install without tables" (fun () ->
