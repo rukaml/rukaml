@@ -703,6 +703,46 @@
       else (if (field4 = 1)
            then exit 3
            else match_failure 666 ))
-      with (3) (if (field4 = 1)
-               then 3
-               else match_failure 666 ))
+      with (3) 3)
+
+
+  $ run << EOF
+  > type t1 = 
+  >   | A
+  >   | B
+  > 
+  > type t2 = 
+  >   | X of int
+  >   | Y of int
+  > 
+  > let f x y =
+  >   match (x, y) with
+  >   | (A, X _) -> 1
+  >   | (B, Y _) -> 2
+  >   | (_, X _) -> 3
+  >   | (A, Y _) -> 4
+  let f x y =
+    let temp1 = (x, y) in
+      let field3 = block_nth temp1 0 in
+      let field4 = block_nth temp1 1 in
+      (catch
+      (if (field3 = 1)
+      then let tag11 = block_tag field4  in
+           (if (tag11 = 1)
+           then let field10 = block_nth field4 0 in
+                2
+           else (if (tag11 = 0)
+                then exit 2
+                else match_failure 666 ))
+      else (if (field3 = 0)
+           then let tag7 = block_tag field4  in
+                (if (tag7 = 0)
+                then let field6 = block_nth field4 0 in
+                     1
+                else (if (tag7 = 1)
+                     then let field5 = block_nth field4 0 in
+                          4
+                     else match_failure 666 ))
+           else match_failure 666 ))
+      with (2) let field17 = block_nth field4 0 in
+               3)

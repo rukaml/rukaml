@@ -958,6 +958,17 @@ let anf =
            | [] -> failwiths "Empty left in context")
         ctx
     in
+    let ctx_known_constr ctx =
+      match ctx with
+      | (_, (Typedtree.Tpat_constr _ as p) :: _) :: rows
+        when List.for_all
+               (fun (_, right) ->
+                  match right with
+                  | (Typedtree.Tpat_constr _ as q) :: _ -> same_constr p q
+                  | _ -> false)
+               rows -> Some (constr_set_wild p)
+      | _ -> None
+    in
     let scrut_spec c_arity scrut =
       let fields = List.init c_arity (fun _ -> gensym_id ~prefix:"field" ()) in
       fields, List.map (fun field -> AVar field) fields @ List.tl scrut
@@ -1184,55 +1195,64 @@ let anf =
           && List.for_all (fun c -> List.exists (same_constr c) available) all
         in
         let expr =
-          if single_full
-          then snd (List.hd all_branches)
-          else (
-            let is_null_arity c =
-              match c with
-              | Typedtree.Tpat_constr _ -> constr_arity c = 0
-              | _ -> false
-            in
-            let null_arity, not_null_arity =
-              List.partition (fun (p, _) -> is_null_arity p) all_branches
-            in
-            let all_branches = null_arity @ not_null_arity in
-            let tag_var = gensym_id ~prefix:"tag" () in
-            let test p =
-              match p with
-              | Typedtree.Tpat_constr _ ->
-                let idx = AConst (PConst_int (constr_info p).constr_idx) in
-                if constr_arity p = 0 then cmp scrut_hd idx else cmp (AVar tag_var) idx
-              | Tpat_const c -> cmp scrut_hd (AConst c)
-              | _ -> failwiths "Incorrect pattern"
-            in
-            let rec switch tag_getted = function
-              | [] ->
-                (match default with
-                 | Some e -> e
-                 | None -> EComplex match_failure)
-              | (p, e) :: tl ->
-                let cond_var = gensym_id () in
-                let need_tag =
-                  match p with
-                  | Typedtree.Tpat_constr _ when constr_arity p > 0 -> true
-                  | _ -> false
-                in
-                if need_tag && not tag_getted
-                then
-                  make_let_nonrec
-                    tag_var
-                    (get_tag scrut_hd)
-                    (make_let_nonrec
-                       cond_var
-                       (test p)
-                       (make_ite cond_var e (switch true tl)))
-                else
-                  make_let_nonrec
-                    cond_var
-                    (test p)
-                    (make_ite cond_var e (switch tag_getted tl))
-            in
-            switch false all_branches)
+          match ctx_known_constr ctx with
+          | Some c ->
+            (match List.find_opt (fun (p, _) -> same_constr p c) all_branches with
+             | Some (_, br) -> br
+             | None ->
+               (match default with
+                | Some e -> e
+                | None -> EComplex match_failure))
+          | None ->
+            if single_full
+            then snd (List.hd all_branches)
+            else (
+              let is_null_arity c =
+                match c with
+                | Typedtree.Tpat_constr _ -> constr_arity c = 0
+                | _ -> false
+              in
+              let null_arity, not_null_arity =
+                List.partition (fun (p, _) -> is_null_arity p) all_branches
+              in
+              let all_branches = null_arity @ not_null_arity in
+              let tag_var = gensym_id ~prefix:"tag" () in
+              let test p =
+                match p with
+                | Typedtree.Tpat_constr _ ->
+                  let idx = AConst (PConst_int (constr_info p).constr_idx) in
+                  if constr_arity p = 0 then cmp scrut_hd idx else cmp (AVar tag_var) idx
+                | Tpat_const c -> cmp scrut_hd (AConst c)
+                | _ -> failwiths "Incorrect pattern"
+              in
+              let rec switch tag_getted = function
+                | [] ->
+                  (match default with
+                   | Some e -> e
+                   | None -> EComplex match_failure)
+                | (p, e) :: tl ->
+                  let cond_var = gensym_id () in
+                  let need_tag =
+                    match p with
+                    | Typedtree.Tpat_constr _ when constr_arity p > 0 -> true
+                    | _ -> false
+                  in
+                  if need_tag && not tag_getted
+                  then
+                    make_let_nonrec
+                      tag_var
+                      (get_tag scrut_hd)
+                      (make_let_nonrec
+                         cond_var
+                         (test p)
+                         (make_ite cond_var e (switch true tl)))
+                  else
+                    make_let_nonrec
+                      cond_var
+                      (test p)
+                      (make_ite cond_var e (switch tag_getted tl))
+              in
+              switch false all_branches)
         in
         expr, summary_union available_summ missing_summ
       (* Mixture case *)

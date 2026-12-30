@@ -170,9 +170,7 @@
                             (Constr_1 (temp9, temp11))
                      else match_failure 666 ))
            else match_failure 666 ))
-      with (2) (if (field4 = 0)
-               then Constr_0
-               else match_failure 666 ))
+      with (2) Constr_0)
 
 
   $ run << EOF
