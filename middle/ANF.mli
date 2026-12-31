@@ -44,7 +44,7 @@ val pp_stru : Format.formatter -> stru -> unit
 val is_infix_binop : string -> bool
 val group_abstractions : expr -> apat list * expr
 val simplify_stru : stru -> stru
-val anf : Typedtree.expr -> expr
+val anf : Typedtree.expr -> expr * stru_item list
 val anf_stru : Typedtree.structure_item list -> stru
 
 (** Gensym stuff *)

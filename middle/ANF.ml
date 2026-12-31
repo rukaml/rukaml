@@ -660,7 +660,71 @@ let anf_pat pat ?(kbefore = fun _ -> Fun.id) k =
     kbefore name_p (helper pat name_p (fun () -> k name_p))
 ;;
 
+(** Idents bound by a typed pattern. *)
+let pattern_idents (pat : Typedtree.pattern) : Ident.Ident_set.t =
+  let rec helper acc = function
+    | Typedtree.Tpat_var id -> Ident.Ident_set.add id acc
+    | Tpat_tuple (p1, p2, ps) -> List.fold_left helper (helper (helper acc p1) p2) ps
+    | Tpat_constr (_, ps, _) -> List.fold_left helper acc ps
+    | Tpat_any | Tpat_unit | Tpat_const _ -> acc
+  in
+  helper Ident.Ident_set.empty pat
+;;
+
+(** Free variables of a typed expression.
+    Idents are unique per binding, so collecting every [TVar] and
+    removing every ident bound by a pattern anywhere inside the
+    expression is sound. Builtins are not variables. *)
+let free_vars_of_typed_expr (e : Typedtree.expr) : Ident.Ident_set.t =
+  let used, bound =
+    let rec helper_expr (used, bound) = function
+      | Typedtree.TVar (_, id, Typedtree.User, _) -> Ident.Ident_set.add id used, bound
+      | TVar _ -> used, bound
+      | TUnit | TConst _ | TFormat _ -> used, bound
+      | TIf (a, b, c, _) ->
+        let used, bound = helper_expr (used, bound) a in
+        let used, bound = helper_expr (used, bound) b in
+        helper_expr (used, bound) c
+      | TLam (pat, body, _) ->
+        helper_expr (used, Ident.Ident_set.union (pattern_idents pat) bound) body
+      | TApp (l, r, _) ->
+        let used, bound = helper_expr (used, bound) l in
+        helper_expr (used, bound) r
+      | TArray (xs, _) -> List.fold_left helper_expr (used, bound) xs
+      | TTuple (a, b, es, _) ->
+        let used, bound = helper_expr (used, bound) a in
+        let used, bound = helper_expr (used, bound) b in
+        List.fold_left helper_expr (used, bound) es
+      | TLet (_, pat, _, rhs, wher) ->
+        let used, bound = helper_expr (used, bound) rhs in
+        helper_expr (used, Ident.Ident_set.union (pattern_idents pat) bound) wher
+      | TMatch (scrut, (first, rest), _) ->
+        let used, bound = helper_expr (used, bound) scrut in
+        List.fold_left
+          (fun (used, bound) (pat, e) ->
+             helper_expr (used, Ident.Ident_set.union (pattern_idents pat) bound) e)
+          (used, bound)
+          (first :: rest)
+      | TFunction ((first, rest), _) ->
+        List.fold_left
+          (fun (used, bound) (pat, e) ->
+             helper_expr (used, Ident.Ident_set.union (pattern_idents pat) bound) e)
+          (used, bound)
+          (first :: rest)
+      | TLetStar (_, pat, e, body, _) ->
+        let used, bound = helper_expr (used, bound) e in
+        helper_expr (used, Ident.Ident_set.union (pattern_idents pat) bound) body
+      | TConstruct (_, args, _) -> List.fold_left helper_expr (used, bound) args
+    in
+    helper_expr (Ident.Ident_set.empty, Ident.Ident_set.empty) e
+  in
+  Ident.Ident_set.diff used bound
+;;
+
 let anf =
+  (* Top-level bindings lifted out of [TLetStar] continuations,
+     most recently lifted first. Reset for every [anf] call. *)
+  let lifted = ref [] in
   let has_list_typ e =
     let rec helper t =
       match t.Typedtree.typ_desc with
@@ -791,6 +855,44 @@ let anf =
           ~kbefore:(fun name -> make_let_nonrec name (CAtom imm_rhs))
           pat
           (fun _ -> helper wher k))
+    | TLetStar (op_ident, pat, e, body, _) ->
+      helper e (fun e_imm ->
+        let free =
+          Ident.Ident_set.to_list
+            (Ident.Ident_set.diff (free_vars_of_typed_expr body) (pattern_idents pat))
+        in
+        let lam_expr =
+          anf_pat
+            pat
+            ~kbefore:(fun name e -> elam name e)
+            (fun _pat -> helper body complex_of_atom)
+        in
+        let lifted_body =
+          List.fold_right
+            (fun fv acc -> EComplex (CAtom (ALam (Apat_var fv, acc))))
+            free
+            lam_expr
+        in
+        let lifted_name = gensym_id ~prefix:"__lifted_letstar" () in
+        lifted
+        := ANF_vb (Parsetree.NonRecursive, Apat_var lifted_name, lifted_body) :: !lifted;
+        let call_op cont_imm =
+          let tmp = gensym_id () in
+          ELet
+            ( Parsetree.NonRecursive
+            , Apat_var tmp
+            , CApp (AVar op_ident, e_imm, [ cont_imm ])
+            , k (AVar tmp) )
+        in
+        match free with
+        | [] -> call_op (AVar lifted_name)
+        | fv1 :: rest ->
+          let cont_tmp = gensym_id () in
+          ELet
+            ( Parsetree.NonRecursive
+            , Apat_var cont_tmp
+            , CApp (AVar lifted_name, AVar fv1, List.map (fun id -> AVar id) rest)
+            , call_op (AVar cont_tmp) ))
     | TIf (econd, eth, el, _) ->
       helper econd (fun eimm ->
         let name = gensym_id () in
@@ -879,14 +981,19 @@ let anf =
       (* log "case1 = %a" Typedtree.pp_pattern (fst case1); *)
       on_matching helper scrutinee (case1 :: cases) k
   in
-  fun e -> helper e complex_of_atom
+  fun e ->
+    lifted := [];
+    let expr = helper e complex_of_atom in
+    (* Innermost lifted functions first: an outer continuation may
+       call an inner one, and backends register top-levels in order. *)
+    expr, List.rev !lifted
 ;;
 
 (* TODO: cps here is silly *)
 
 let anf_vb_k ?(flg = Parsetree.NonRecursive) apatt body k = ANF_vb (flg, apatt, body) :: k
 
-let anf_stru_item (vb : Typedtree.value_binding) : stru_item list =
+let anf_stru_item (vb : Typedtree.value_binding) : stru_item list * stru_item list =
   let access obj n =
     EComplex (CApp (APrimitive ("block_nth", 2), obj, [ AConst (PConst_int n) ]))
   in
@@ -919,8 +1026,8 @@ let anf_stru_item (vb : Typedtree.value_binding) : stru_item list =
     in
     helper lhs_fields 0 k
   in
-  let rhs = anf vb.Typedtree.tvb_body in
-  anf_vbs_from_tvb ~flg:vb.tvb_flag vb.tvb_pat rhs []
+  let rhs, lifted = anf vb.Typedtree.tvb_body in
+  lifted, anf_vbs_from_tvb ~flg:vb.tvb_flag vb.tvb_pat rhs []
 ;;
 
 let anf_stru stru =
@@ -929,27 +1036,33 @@ let anf_stru stru =
     match items with
     | [] -> List.concat (List.rev acc)
     | Tstr_type _ :: xs -> aux xs acc
-    | Tstr_value vb :: xs -> aux xs (anf_stru_item vb :: acc)
+    | Tstr_value vb :: xs ->
+      let lifted, main = anf_stru_item vb in
+      aux xs ((lifted @ main) :: acc)
     | Tstr_values (_flg, h, tl) :: xs ->
-      let interim =
-        List.map
-          (fun vb ->
-             match anf_stru_item vb with
-             | [ ANF_vb vb ] -> vb
+      let lifted_all, interim =
+        List.fold_left
+          (fun (lifted_all, interim) vb ->
+             let lifted, main = anf_stru_item vb in
+             match main with
+             | [ ANF_vb vb ] -> lifted_all @ lifted, interim @ [ vb ]
              | _ ->
                failwiths
                  "%s %d: Error. Highly likely because of tuple on left hand side "
                  __FILE__
                  __LINE__)
+          ([], [])
           (h :: tl)
       in
       (match interim with
        | [] -> assert false
-       | [ h ] -> aux xs ([ ANF_vb h ] :: acc)
+       | [ h ] -> aux xs ((lifted_all @ [ ANF_vb h ]) :: acc)
        | (_, p1, rhs1) :: tl ->
          aux
            xs
-           ([ ANF_vbs (_flg, (p1, rhs1), List.map (fun (_, a, b) -> a, b) tl) ] :: acc))
+           ((lifted_all
+             @ [ ANF_vbs (_flg, (p1, rhs1), List.map (fun (_, a, b) -> a, b) tl) ])
+            :: acc))
   in
   aux stru []
 ;;
