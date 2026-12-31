@@ -118,7 +118,7 @@ let () =
   let defaults_amd64 =
     { cc = { path = gcc_amd64; flags = "-g -fPIC -Wall -Wpedantic" }
     ; as_ = { path = "nasm"; flags = "-f elf64" }
-    ; ld = { path = gcc_amd64; flags = "" }
+    ; ld = { path = gcc_amd64; flags = "-no-pie" }
     ; run = { path = ""; flags = "" }
     }
   in
