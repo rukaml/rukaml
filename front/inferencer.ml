@@ -887,7 +887,8 @@ let infer env table expr =
       | ELetStar (pat, e, body) ->
         let state = clean_state state in
         let* e_ty, e = helper env state e in
-        let* letstar_scheme, _ = lookup_scheme_by_string "let_star" env in
+        let* letstar_scheme, _ = lookup_scheme_by_string "let*" env in
+        let letstar_ident = Type_env.ident_of_string "let*" env in
         let* letstar_ty = instantiate ~level:!current_level letstar_scheme in
         let letstar_ty = elim table letstar_ty in
         let* m_ty, cont_ty =
@@ -906,7 +907,7 @@ let infer env table expr =
         let* body_ty, body = helper env1 state body in
         let* () = unify table body_ty b_ty in
         let trez = elim table b_ty in
-        return (trez, TLetStar (pat, e, body, trez))
+        return (trez, TLetStar (letstar_ident, pat, e, body, trez))
       | EConstruct (name, args) ->
         let state = clean_state state in
         let* constr_info, type_info = find_constructor name env in
