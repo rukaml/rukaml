@@ -466,7 +466,10 @@ value rukaml_alloc_extra_args(size_t args){
 
 // Standart CC
 value rukaml_tag0(value obj) {
-  assert(obj != NULL);
+  // Nullary constructors are lowered to immediates carrying their index
+  // as the value, so an immediate already is its tag.
+  // Blocks expose their header tag.
+  if (IS_IMM(obj)) return Val_int((rukaml_int_t)obj);
   return Val_int((rukaml_int_t)TAG(obj));
 }
 
