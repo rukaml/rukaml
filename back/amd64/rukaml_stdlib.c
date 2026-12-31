@@ -438,7 +438,7 @@ void rukaml_match_failure() {
 
 value rukaml_alloc_string(value len) {
   size_t payload_words_n = (Int_val(len) + rukaml_word_size) / rukaml_word_size;
-  assert(payload_words_n * rukaml_word_size > len);
+  assert(payload_words_n * rukaml_word_size > Int_val(len));
   void *block = rukaml_alloc_block(payload_words_n, String_tag);
   assert(TAG(block) == String_tag);
   assert(SIZE(block) == payload_words_n);
@@ -641,7 +641,7 @@ void* rukaml_apply3(value f, value arg1, value arg2, value arg3) {
 
 #pragma GCC pop_options
 
-uint64_t rukaml_string_len_imm(value str) {
+uint64_t rukaml_string_len_imm(void *str) {
   if (str == NULL) {
     mk_err_fatal("unexpected null ptr");
   }
@@ -650,10 +650,10 @@ uint64_t rukaml_string_len_imm(value str) {
     mk_err_fatal("tag mismatch");
   }
 
-  return (uint64_t)(str[SIZE(str) - 1]);
+  return (uint64_t)(((uint64_t *)str)[SIZE(str) - 1]);
 }
 
-char rukaml_string_nth_imm(value str, uint64_t n) {
+char rukaml_string_nth_imm(void *str, uint64_t n) {
   if (str == NULL) {
     mk_err_fatal("unexpected null ptr");
   }
@@ -701,7 +701,7 @@ void **rukaml_string_of_char_list(void **chs) {
       (uint64_t *)rukaml_alloc_block(payload_words_n + 1, String_tag);
 
   block[payload_words_n] = chars_n;
-  assert(rukaml_string_len_imm((void **)block) == chars_n);
+  assert(rukaml_string_len_imm((void *)block) == chars_n);
 
   for (size_t n = 0; n < chars_n; ++n) {
     assert(TAG(chs) == 1);                             // tag of ( :: )
@@ -729,11 +729,11 @@ bool rukaml_string_equal(void **left, void **right) {
     mk_err_fatal("tag mismatch");
   }
 
-  if (rukaml_string_len_imm(left) != rukaml_string_len_imm(right)) {
+  if (rukaml_string_len_imm((void *)left) != rukaml_string_len_imm((void *)right)) {
     return false;
   }
 
-  return memcmp(left, right, rukaml_string_len_imm(left)) == 0;
+  return memcmp(left, right, rukaml_string_len_imm((void *)left)) == 0;
 }
 void *rukaml_stdin(void) { return (void *)stdin; }
 
@@ -754,7 +754,7 @@ void *rukaml_open_impl(void **path, const char *mode) {
     mk_err_fatal("unexpected null ptr");
   }
 
-  uint64_t len = rukaml_string_len_imm(path);
+  uint64_t len = rukaml_string_len_imm((void *)path);
 
   char *path_cstr = malloc(len + 1);
 
@@ -832,7 +832,7 @@ void rukaml_fwrite_string(FILE *dest, value str) {
 }
 
 static size_t extra_args_start = 0; 
-void rukaml_fprintf_impl(FILE *dest, value fmt, va_list args) {
+void rukaml_fprintf_impl(FILE *dest, void *fmt, va_list args) {
   if (dest == NULL) {
     mk_err_fatal("unexpected null ptr");
   }
@@ -922,7 +922,7 @@ void *rukaml_fprintf_wrap(void *out_channel, void **fmt, ...) {
   va_list args;
   va_start(args, fmt);
   extra_args_start = 2;
-  rukaml_fprintf_impl((FILE *)out_channel, fmt, args);
+  rukaml_fprintf_impl((FILE *)out_channel, (void *)fmt, args);
   va_end(args);
   return NULL;
 }
@@ -1031,7 +1031,7 @@ void *rukaml_sprintf_wrap(void **fmt, ...) {
   va_list args;
   va_start(args, fmt);
   extra_args_start = 1;
-  rukaml_fprintf_impl(tmp, fmt, args);
+  rukaml_fprintf_impl(tmp, (void *)fmt, args);
   va_end(args);
 
   uint64_t bytes_n =
