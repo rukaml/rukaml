@@ -559,7 +559,7 @@ let generate_body is_toplevel body =
         (match Toplevel.find_exn vname with
          | { kind = Toplevel.Function { argc = arity }; _ } ->
            (* emit comment (Format.asprintf "Alloc closure for '%a'" Ident.pp vname); *)
-           emit_alloc_closure vname.hum_name arity;
+           emit_alloc_closure (Toplevel.encode_label vname) arity;
            save_in_temp a0 i
          | { kind = Main; _ } -> failwith "Should not happen"
          | { kind = Alias _; _ } -> failwith "Not implemented"
@@ -1056,10 +1056,10 @@ let generate_body is_toplevel body =
           emit ld ra (make_sp_offset ra_offset);
           let comm = sprintf "Deallocate function frame for tail call" in
           emit shrink_stack (!Addr_of_local.last_pos - args_space) ~comm;
-          emit tail f.hum_name)
+          emit tail (Toplevel.encode_label f))
         else (
           compute_args_for_call ~f (arg1 :: args);
-          emit call f.hum_name;
+          emit call (Toplevel.encode_label f);
           emit sd_dest (RU "a0") dest)
       else if formal_arity < expected_arity
       then (
@@ -1068,7 +1068,7 @@ let generate_body is_toplevel body =
         in
         let () =
           with_two_slots (fun _ func_clo_id ->
-            emit_alloc_closure f.hum_name expected_arity;
+            emit_alloc_closure (Toplevel.encode_label f) expected_arity;
             save_ident a0 (Addr_of_local.pp_to_mach func_clo_id);
             compute_args_for_call ~f ~put_from:2 (arg1 :: args);
             let () =
@@ -1298,7 +1298,7 @@ let generate_body is_toplevel body =
        | Some { kind = Function { argc }; _ } ->
          assert (argc > 0);
          (* emit comment (Format.asprintf "Alloc closure for '%a'" Ident.pp vname); *)
-         emit_alloc_closure vname.hum_name argc;
+         emit_alloc_closure (Toplevel.encode_label vname) argc;
          emit sd_dest (RU "a0") dest
        | Some { kind = Immediate Constant; ident } ->
          emit ld t0 (RU (Format.asprintf "%a" Toplevel.pp_label_exn ident));
@@ -1683,8 +1683,8 @@ let codegen ?(wrap_main_into_start = true) anf file =
         let argc = List.length pats in
         assert (argc > 0);
         printfn ppf "\n.text";
-        let () = printfn ppf ".globl %s" name.Ident.hum_name in
-        let () = printfn ppf "%s:" name.Ident.hum_name in
+        let () = printfn ppf ".globl %s" (Toplevel.encode_label name) in
+        let () = printfn ppf "%s:" (Toplevel.encode_label name) in
         let names =
           List.filter_map
             (function
@@ -1706,10 +1706,12 @@ let codegen ?(wrap_main_into_start = true) anf file =
         Machine.flush_queue ppf
       | `Functions fs ->
         printfn ppf "\n.text";
-        List.iter (fun (name, _, _) -> printfn ppf ".globl %s" name.Ident.hum_name) fs;
+        List.iter
+          (fun (name, _, _) -> printfn ppf ".globl %s" (Toplevel.encode_label name))
+          fs;
         List.iter
           (fun (name, pats, body) ->
-             let () = printfn ppf "%s:" name.Ident.hum_name in
+             let () = printfn ppf "%s:" (Toplevel.encode_label name) in
              let names =
                List.filter_map
                  (function
