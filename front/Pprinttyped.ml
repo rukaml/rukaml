@@ -185,7 +185,7 @@ let pp_expr =
       if pars
       then fprintf ppf "(@[<v 2>%a@])" pp_function ()
       else fprintf ppf "@[<v 2>%a@]" pp_function ()
-    | TLetStar (pat, rhs, wher, ty) ->
+    | TLetStar (_op, pat, rhs, wher, ty) ->
       fprintf
         ppf
         "@[let* %a : %a = %a in@]@,%a"
