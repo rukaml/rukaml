@@ -1,5 +1,6 @@
 ; ModuleID = 'main'
 source_filename = "main"
+target triple = "x86_64-pc-linux-gnu"
 
 declare void @myputc(i64)
 
