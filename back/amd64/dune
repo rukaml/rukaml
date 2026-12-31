@@ -3,6 +3,9 @@
  (modules amd64_impl amd64_Machine)
  (wrapped false)
  (libraries cconv compile_lib)
+ (preprocess
+  (pps ppx_expect_nobase))
+ (inline_tests)
  (instrumentation
   (backend bisect_ppx_ng)))
 

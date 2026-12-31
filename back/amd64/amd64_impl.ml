@@ -351,11 +351,51 @@ module Toplevel = struct
     | _ -> ()
   ;;
 
+  (* Encode [ident] as an assembler label.
+     Names made only of letters, digits and underscores are used as-is,
+     so existing output does not change.
+     Any other character is encoded as [_code%u] and the unique id is
+     appended, mirroring [Mangling.mangle_single_name].
+     This makes e.g. the let* operator (hum_name "let*") a valid label
+     that cannot collide with a user-written name. *)
+  let encode_label (ident : Ident.t) : string =
+    let is_label_char c =
+      ('A' <= c && c <= 'Z')
+      || ('a' <= c && c <= 'z')
+      || ('0' <= c && c <= '9')
+      || c = '_'
+    in
+    if String.for_all is_label_char ident.hum_name
+    then ident.hum_name
+    else (
+      let buf = Buffer.create (String.length ident.hum_name + 8) in
+      String.iter
+        (fun c ->
+           if is_label_char c
+           then Buffer.add_char buf c
+           else Printf.bprintf buf "_code%u" (Char.code c))
+        ident.hum_name;
+      Buffer.add_string buf (Printf.sprintf "_id%d" ident.id);
+      Buffer.contents buf)
+  ;;
+
+  let%expect_test "encode_label" =
+    let show s = Format.printf "%s\n" (encode_label (Ident.ident s 42)) in
+    show "let*";
+    show "let_star";
+    show "let*>";
+    [%expect
+      {|
+      let_code42_id42
+      let_star
+      let_code42_code62_id42 |}]
+  ;;
+
   let rec pp_toplevel_ident ppf { ident; kind } =
     match kind with
     | Main -> Format.fprintf ppf "main"
     | Alias { aliasee } -> pp_toplevel_ident ppf (find_exn aliasee)
-    | _ -> Ident.pp ppf ident
+    | _ -> Format.fprintf ppf "%s" (encode_label ident)
   ;;
 
   let pp_label_exn ppf (ident : Ident.t) =
