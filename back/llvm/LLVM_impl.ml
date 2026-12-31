@@ -781,6 +781,7 @@ let build_module (anf : ANF.vb list) : state =
   let context = Llvm.create_context () in
   let builder = Llvm.builder context in
   let module_ = Llvm.create_module context "main" in
+  Llvm.set_target_triple "x86_64-pc-linux-gnu" module_;
   let st =
     { ll = LL.make context builder module_
     ; context
