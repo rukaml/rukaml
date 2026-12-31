@@ -184,8 +184,7 @@ let%expect_test _ =
 
 let%expect_test _ =
   parse_expr_exn {| let* x = 1 in let* y = x + 1 in y |};
-  [%expect
-    {| let* x = 1 in let* y = x + 1 in y |}]
+  [%expect {| let* x = 1 in let* y = x + 1 in y |}]
 ;;
 
 let%expect_test _ =

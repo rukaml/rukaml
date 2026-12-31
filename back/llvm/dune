@@ -6,7 +6,7 @@
  (flags
   (:standard -linkall))
  (preprocess
-  (pps ppx_inline_test_nobase)))
+  (pps ppx_windtrap)))
 
 (library
  (name LL)
@@ -16,7 +16,7 @@
  (flags
   (:standard -linkall))
  (preprocess
-  (pps ppx_inline_test_nobase))
+  (pps ppx_windtrap))
  (instrumentation
   (backend ppx_windtrap.coverage))
  (instrumentation
@@ -44,7 +44,7 @@
  (flags
   (:standard -linkall))
  (preprocess
-  (pps ppx_inline_test_nobase))
+  (pps ppx_windtrap))
  (instrumentation
   (backend ppx_windtrap.coverage))
  (instrumentation
@@ -69,7 +69,8 @@
   rukaml_stdlib.c
   rukaml.h)
  (action
-  (system "%{read:../../cc_llvm} %{src} rukaml_stdlib.c -lcunit -o %{target}")))
+  (system
+   "%{read:../../cc_llvm} %{src} rukaml_stdlib.c -lcunit -o %{target}")))
 
 (cram
  (enabled_if

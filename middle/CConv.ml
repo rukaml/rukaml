@@ -261,35 +261,33 @@ let classify standart_globals patterns expr =
   if SS.cardinal vars = 0 then None else Some vars
 ;;
 
-let%test_module "classify" =
-  (module struct
-    let pp_classify ppf = function
-      | None -> Format.fprintf ppf "None"
-      | Some vars -> Format.fprintf ppf "Some %a" SS.pp vars
-    ;;
+module%test Classify = struct
+  let pp_classify ppf = function
+    | None -> Format.fprintf ppf "None"
+    | Some vars -> Format.fprintf ppf "Some %a" SS.pp vars
+  ;;
 
-    let%expect_test "only bound vars and standard globals" =
-      let open Parsetree in
-      (* x + 1, with x bound by the pattern and + a standard global *)
-      let expr = EApp (EApp (EVar "+", EVar "x"), EConst (PConst_int 1)) in
-      Format.printf "%a\n%!" pp_classify (classify standart_globals [ PVar "x" ] expr);
-      [%expect {| None |}]
-    ;;
+  let%expect_test "only bound vars and standard globals" =
+    let open Parsetree in
+    (* x + 1, with x bound by the pattern and + a standard global *)
+    let expr = EApp (EApp (EVar "+", EVar "x"), EConst (PConst_int 1)) in
+    Format.printf "%a\n%!" pp_classify (classify standart_globals [ PVar "x" ] expr);
+    [%expect {| None |}]
+  ;;
 
-    let%expect_test "EFunction capturing a free var" =
-      let open Parsetree in
-      (* function | x -> x + y | _ -> 0 : x is bound by the case pattern,
+  let%expect_test "EFunction capturing a free var" =
+    let open Parsetree in
+    (* function | x -> x + y | _ -> 0 : x is bound by the case pattern,
          + is a standard global, only y is captured *)
-      let expr =
-        EFunction
-          ( (PVar "x", EApp (EApp (EVar "+", EVar "x"), EVar "y"))
-          , [ PAny, EConst (PConst_int 0) ] )
-      in
-      Format.printf "%a\n%!" pp_classify (classify standart_globals [] expr);
-      [%expect {| Some {set| y, |set} |}]
-    ;;
-  end)
-;;
+    let expr =
+      EFunction
+        ( (PVar "x", EApp (EApp (EVar "+", EVar "x"), EVar "y"))
+        , [ PAny, EConst (PConst_int 0) ] )
+    in
+    Format.printf "%a\n%!" pp_classify (classify standart_globals [] expr);
+    [%expect {| Some {set| y, |set} |}]
+  ;;
+end
 
 type rec_vb = Parsetree.rec_flag * Parsetree.value_binding
 
@@ -604,128 +602,126 @@ let partition_recursive ~recursive ~candidates ~name_of ~value_of ~used_names =
   stay, go
 ;;
 
-let%test_module "partition_recursive" =
-  (module struct
-    let pp_partition ppf (stay, go) =
-      let pp_names ppf names = Format.fprintf ppf "[%s]" (String.concat "; " names) in
-      Format.fprintf
-        ppf
-        "stay=%a go=%a"
-        pp_names
-        (List.map fst stay)
-        pp_names
-        (List.map fst go)
-    ;;
+module%test Partition_recursive = struct
+  let pp_partition ppf (stay, go) =
+    let pp_names ppf names = Format.fprintf ppf "[%s]" (String.concat "; " names) in
+    Format.fprintf
+      ppf
+      "stay=%a go=%a"
+      pp_names
+      (List.map fst stay)
+      pp_names
+      (List.map fst go)
+  ;;
 
-    let%expect_test "direct use of a recursive name stays" =
-      let stay, go =
+  let%expect_test "direct use of a recursive name stays" =
+    let stay, go =
+      partition_recursive
+        ~recursive:[ "f", [] ]
+        ~candidates:[ "a", [ "f" ]; "b", [] ]
+        ~name_of:fst
+        ~value_of:snd
+        ~used_names:String_set.of_list
+    in
+    Format.printf "%a\n%!" pp_partition (stay, go);
+    [%expect {| stay=[f; a] go=[b] |}]
+  ;;
+
+  let%expect_test "chain through a staying candidate stays" =
+    let stay, go =
+      partition_recursive
+        ~recursive:[ "f", [] ]
+        ~candidates:[ "a", [ "f" ]; "b", [ "a" ] ]
+        ~name_of:fst
+        ~value_of:snd
+        ~used_names:String_set.of_list
+    in
+    Format.printf "%a\n%!" pp_partition (stay, go);
+    [%expect {| stay=[f; a; b] go=[] |}]
+  ;;
+
+  let%expect_test "use of only a going candidate goes" =
+    let stay, go =
+      partition_recursive
+        ~recursive:[ "f", [] ]
+        ~candidates:[ "a", []; "b", [ "a" ] ]
+        ~name_of:fst
+        ~value_of:snd
+        ~used_names:String_set.of_list
+    in
+    Format.printf "%a\n%!" pp_partition (stay, go);
+    [%expect {| stay=[f] go=[a; b] |}]
+  ;;
+
+  let%expect_test "self-reference alone goes" =
+    let stay, go =
+      partition_recursive
+        ~recursive:[ "f", [] ]
+        ~candidates:[ "a", [ "a" ] ]
+        ~name_of:fst
+        ~value_of:snd
+        ~used_names:String_set.of_list
+    in
+    Format.printf "%a\n%!" pp_partition (stay, go);
+    [%expect {| stay=[f] go=[a] |}]
+  ;;
+
+  let%expect_test "no uses goes" =
+    let stay, go =
+      partition_recursive
+        ~recursive:[ "f", [] ]
+        ~candidates:[ "a", [] ]
+        ~name_of:fst
+        ~value_of:snd
+        ~used_names:String_set.of_list
+    in
+    Format.printf "%a\n%!" pp_partition (stay, go);
+    [%expect {| stay=[f] go=[a] |}]
+  ;;
+
+  let%expect_test "cycle without a recursive link goes" =
+    let stay, go =
+      partition_recursive
+        ~recursive:[ "f", [] ]
+        ~candidates:[ "a", [ "b" ]; "b", [ "a" ] ]
+        ~name_of:fst
+        ~value_of:snd
+        ~used_names:String_set.of_list
+    in
+    Format.printf "%a\n%!" pp_partition (stay, go);
+    [%expect {| stay=[f] go=[a; b] |}]
+  ;;
+
+  let%expect_test "cycle with one recursive link stays" =
+    let stay, go =
+      partition_recursive
+        ~recursive:[ "f", [] ]
+        ~candidates:[ "a", [ "b" ]; "b", [ "f" ] ]
+        ~name_of:fst
+        ~value_of:snd
+        ~used_names:String_set.of_list
+    in
+    Format.printf "%a\n%!" pp_partition (stay, go);
+    [%expect {| stay=[f; a; b] go=[] |}]
+  ;;
+
+  let%expect_test "duplicate names raise" =
+    try
+      let _ =
         partition_recursive
           ~recursive:[ "f", [] ]
-          ~candidates:[ "a", [ "f" ]; "b", [] ]
+          ~candidates:[ "f", [] ]
           ~name_of:fst
           ~value_of:snd
           ~used_names:String_set.of_list
       in
-      Format.printf "%a\n%!" pp_partition (stay, go);
-      [%expect {| stay=[f; a] go=[b] |}]
-    ;;
-
-    let%expect_test "chain through a staying candidate stays" =
-      let stay, go =
-        partition_recursive
-          ~recursive:[ "f", [] ]
-          ~candidates:[ "a", [ "f" ]; "b", [ "a" ] ]
-          ~name_of:fst
-          ~value_of:snd
-          ~used_names:String_set.of_list
-      in
-      Format.printf "%a\n%!" pp_partition (stay, go);
-      [%expect {| stay=[f; a; b] go=[] |}]
-    ;;
-
-    let%expect_test "use of only a going candidate goes" =
-      let stay, go =
-        partition_recursive
-          ~recursive:[ "f", [] ]
-          ~candidates:[ "a", []; "b", [ "a" ] ]
-          ~name_of:fst
-          ~value_of:snd
-          ~used_names:String_set.of_list
-      in
-      Format.printf "%a\n%!" pp_partition (stay, go);
-      [%expect {| stay=[f] go=[a; b] |}]
-    ;;
-
-    let%expect_test "self-reference alone goes" =
-      let stay, go =
-        partition_recursive
-          ~recursive:[ "f", [] ]
-          ~candidates:[ "a", [ "a" ] ]
-          ~name_of:fst
-          ~value_of:snd
-          ~used_names:String_set.of_list
-      in
-      Format.printf "%a\n%!" pp_partition (stay, go);
-      [%expect {| stay=[f] go=[a] |}]
-    ;;
-
-    let%expect_test "no uses goes" =
-      let stay, go =
-        partition_recursive
-          ~recursive:[ "f", [] ]
-          ~candidates:[ "a", [] ]
-          ~name_of:fst
-          ~value_of:snd
-          ~used_names:String_set.of_list
-      in
-      Format.printf "%a\n%!" pp_partition (stay, go);
-      [%expect {| stay=[f] go=[a] |}]
-    ;;
-
-    let%expect_test "cycle without a recursive link goes" =
-      let stay, go =
-        partition_recursive
-          ~recursive:[ "f", [] ]
-          ~candidates:[ "a", [ "b" ]; "b", [ "a" ] ]
-          ~name_of:fst
-          ~value_of:snd
-          ~used_names:String_set.of_list
-      in
-      Format.printf "%a\n%!" pp_partition (stay, go);
-      [%expect {| stay=[f] go=[a; b] |}]
-    ;;
-
-    let%expect_test "cycle with one recursive link stays" =
-      let stay, go =
-        partition_recursive
-          ~recursive:[ "f", [] ]
-          ~candidates:[ "a", [ "b" ]; "b", [ "f" ] ]
-          ~name_of:fst
-          ~value_of:snd
-          ~used_names:String_set.of_list
-      in
-      Format.printf "%a\n%!" pp_partition (stay, go);
-      [%expect {| stay=[f; a; b] go=[] |}]
-    ;;
-
-    let%expect_test "duplicate names raise" =
-      try
-        let _ =
-          partition_recursive
-            ~recursive:[ "f", [] ]
-            ~candidates:[ "f", [] ]
-            ~name_of:fst
-            ~value_of:snd
-            ~used_names:String_set.of_list
-        in
-        Format.printf "no exception\n"
-      with
-      | Invalid_argument msg ->
-        Format.printf "Invalid_argument: %s\n" msg;
-        [%expect {| Invalid_argument: partition_recursive: duplicate name f |}]
-    ;;
-  end)
-;;
+      Format.printf "no exception\n"
+    with
+    | Invalid_argument msg ->
+      Format.printf "Invalid_argument: %s\n" msg;
+      [%expect {| Invalid_argument: partition_recursive: duplicate name f |}]
+  ;;
+end
 
 let value_bindings ?(standart_globals = standart_globals) flg vb1 vbs =
   let _ : Frontend.Parsetree.value_binding = vb1 in

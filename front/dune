@@ -12,9 +12,9 @@
   ;
   )
  ;(inline_tests)
- (libraries ppx_deriving.runtime angstrom base str)
+ (libraries ppx_deriving.runtime angstrom base str mtime mtime.clock)
  (preprocess
-  (pps ppx_deriving.show ppx_expect_nobase))
+  (pps ppx_deriving.show ppx_windtrap))
  (instrumentation
   (backend ppx_windtrap.coverage))
  (instrumentation
@@ -28,4 +28,4 @@
  (inline_tests)
  (modules test_stuff test_parsing)
  (preprocess
-  (pps ppx_deriving.show ppx_expect_nobase)))
+  (pps ppx_deriving.show ppx_windtrap)))

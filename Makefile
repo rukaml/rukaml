@@ -40,8 +40,8 @@ ifdef CLEAN
 	git clean -fxdq testsuite/artifacts
 	rm -rf testsuite/expected/*.out
 endif
-	dune b testsuite $(VERBOSE_FLAG) -instrument-with ppx_windtrap.coverage
-	dune b testsuite @testsuite/cram $(VERBOSE_FLAG) $(WATCH_FLAG) -instrument-with ppx_windtrap.coverage
+	dune b testsuite $(VERBOSE_FLAG) --instrument-with ppx_windtrap.coverage
+	dune b testsuite @testsuite/cram $(VERBOSE_FLAG) $(WATCH_FLAG) --instrument-with ppx_windtrap.coverage
 
 deps:
 	opam install --depext-only .

@@ -14,7 +14,7 @@
   mangling
   opts)
  (preprocess
-  (pps ppx_deriving.show ppx_expect_nobase))
+  (pps ppx_deriving.show ppx_windtrap))
  (instrumentation
   (backend ppx_windtrap.coverage))
  (instrumentation
@@ -29,7 +29,7 @@
  (modules CConv monads)
  (wrapped false)
  (preprocess
-  (pps ppx_expect_nobase))
+  (pps ppx_windtrap))
  (instrumentation
   (backend ppx_windtrap.coverage))
  (instrumentation
