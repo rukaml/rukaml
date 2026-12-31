@@ -6,7 +6,9 @@
  (instrumentation
   (backend ppx_windtrap.coverage))
  (instrumentation
-  (backend bisect_ppx_ng)))
+  (backend bisect_ppx_ng))
+ (instrumentation
+  (backend ppx_windtrap.mutate)))
 
 (rule
  (target rukaml_stdlib.o)
