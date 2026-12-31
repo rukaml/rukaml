@@ -152,6 +152,12 @@ let pop_init st =
     name
 ;;
 
+let block_terminated builder =
+  match Llvm.block_terminator (Llvm.insertion_block builder) with
+  | Some _ -> true
+  | None -> false
+;;
+
 let unit_const i64 = Llvm.const_of_int64 i64 (LLVM_repr.tag_int 0L) true
 
 let declare_toplevels st anf =
@@ -202,6 +208,7 @@ let generate_body st ~locals body =
     | Some v -> v
     | None -> failwiths "llvm: unbound value %S" id.hum_name
   in
+  let handlers : (int, Llvm.llbasicblock) Hashtbl.t = Hashtbl.create 8 in
   let partials : (Ident.t, Ident.t * imm_expr list) Hashtbl.t = Hashtbl.create 23 in
   let with_partial id value f =
     Hashtbl.add partials id value;
@@ -503,6 +510,50 @@ let generate_body st ~locals body =
        | _ -> alloc_block_values values LLVM_repr.tuple_tag)
     | CConstruct (tag, []) -> tag_int tag
     | CConstruct (tag, fields) -> alloc_block fields tag
+    | CExit (label, []) ->
+      let handler =
+        match Hashtbl.find_opt handlers label with
+        | Some bb -> bb
+        | None -> failwiths "llvm: unknown exit label %d" label
+      in
+      let (_ : Llvm.llvalue) = Llvm.build_br handler LL.builder in
+      unit_v
+    | CExit (label, _args) ->
+      failwiths "llvm: CExit with arguments is not supported (label %d)" label
+    | CCatch (body, label, handler) ->
+      let func = Llvm.block_parent (Llvm.insertion_block LL.builder) in
+      let handler_bb = Llvm.append_block st.context "catch_handler" func in
+      let merge_bb = Llvm.append_block st.context "catch_end" func in
+      let previous_handler = Hashtbl.find_opt handlers label in
+      Hashtbl.replace handlers label handler_bb;
+      let body_value = helper ~tail:false body in
+      let body_end = Llvm.insertion_block LL.builder in
+      let body_terminated = block_terminated LL.builder in
+      (match previous_handler with
+       | Some bb -> Hashtbl.replace handlers label bb
+       | None -> Hashtbl.remove handlers label);
+      if not body_terminated
+      then (
+        let (_ : Llvm.llvalue) = Llvm.build_br merge_bb LL.builder in
+        ());
+      Llvm.position_at_end handler_bb LL.builder;
+      let handler_value = helper ~tail:false handler in
+      let handler_end = Llvm.insertion_block LL.builder in
+      let handler_terminated = block_terminated LL.builder in
+      if not handler_terminated
+      then (
+        let (_ : Llvm.llvalue) = Llvm.build_br merge_bb LL.builder in
+        ());
+      let incoming =
+        (if not body_terminated then [ body_value, body_end ] else [])
+        @ if not handler_terminated then [ handler_value, handler_end ] else []
+      in
+      Llvm.position_at_end merge_bb LL.builder;
+      (match incoming with
+       | [] ->
+         let (_ : Llvm.llvalue) = Llvm.build_unreachable LL.builder in
+         unit_v
+       | incoming -> Llvm.build_phi incoming "catch_result" LL.builder)
     | c ->
       Format.eprintf "ANF: %a\n%!" ANF.pp_c c;
       failwiths "llvm: unsupported expression"
@@ -536,15 +587,7 @@ let generate_body st ~locals body =
       ~tail
       typ
       apply
-      [ callee
-      ; i64 n
-      ; arg_at 0
-      ; arg_at 1
-      ; arg_at 2
-      ; arg_at 3
-      ; arg_at 4
-      ; extra
-      ]
+      [ callee; i64 n; arg_at 0; arg_at 1; arg_at 2; arg_at 3; arg_at 4; extra ]
   and materialize_partial root pending =
     let fn = func_exn st (global_symbol st root) in
     let closure = alloc_closure fn (top_arity root) in
@@ -573,24 +616,54 @@ let generate_body st ~locals body =
       LL.build_icmp Llvm.Icmp.Ne ~name:"ifcond" value unit_v
     | cond ->
       let value = helper_c ~tail:false cond in
-      LL.build_icmp Llvm.Icmp.Ne ~name:"ifcond" value unit_v
+      if block_terminated LL.builder
+      then Llvm.const_int (Llvm.i1_type st.context) 0 (* Fictive value returning *)
+      else LL.build_icmp Llvm.Icmp.Ne ~name:"ifcond" value unit_v
   and if_then_else ~tail cond then_ else_ =
-    let func = Llvm.block_parent (Llvm.insertion_block LL.builder) in
-    let fresh suffix =
-      Llvm.append_block st.context (Llvm.value_name func ^ suffix) func
-    in
-    let then_bb, else_bb, merge_bb = fresh "_then", fresh "_else", fresh "_cont" in
-    let (_ : Llvm.llvalue) = Llvm.build_cond_br cond then_bb else_bb LL.builder in
-    Llvm.position_at_end then_bb LL.builder;
-    let t = helper ~tail then_ in
-    let (_ : Llvm.llvalue) = Llvm.build_br merge_bb LL.builder in
-    let then_bb = Llvm.insertion_block LL.builder in
-    Llvm.position_at_end else_bb LL.builder;
-    let e = helper ~tail else_ in
-    let else_bb = Llvm.insertion_block LL.builder in
-    let (_ : Llvm.llvalue) = Llvm.build_br merge_bb LL.builder in
-    Llvm.position_at_end merge_bb LL.builder;
-    Llvm.build_phi [ t, then_bb; e, else_bb ] "phi_result" LL.builder
+    if block_terminated LL.builder
+    then unit_v
+    else (
+      let func = Llvm.block_parent (Llvm.insertion_block LL.builder) in
+      let fresh suffix =
+        Llvm.append_block st.context (Llvm.value_name func ^ suffix) func
+      in
+      let then_bb, else_bb, merge_bb = fresh "_then", fresh "_else", fresh "_cont" in
+      let (_ : Llvm.llvalue) = Llvm.build_cond_br cond then_bb else_bb LL.builder in
+      Llvm.position_at_end then_bb LL.builder;
+      let t = helper ~tail then_ in
+      let then_incoming =
+        if block_terminated LL.builder
+        then None
+        else (
+          let then_bb = Llvm.insertion_block LL.builder in
+          let (_ : Llvm.llvalue) = Llvm.build_br merge_bb LL.builder in
+          Some (t, then_bb))
+      in
+      Llvm.position_at_end else_bb LL.builder;
+      let e = helper ~tail else_ in
+      let else_incoming =
+        if block_terminated LL.builder
+        then None
+        else (
+          let else_bb = Llvm.insertion_block LL.builder in
+          let (_ : Llvm.llvalue) = Llvm.build_br merge_bb LL.builder in
+          Some (e, else_bb))
+      in
+      Llvm.position_at_end merge_bb LL.builder;
+      let incoming =
+        (match then_incoming with
+         | Some x -> [ x ]
+         | None -> [])
+        @
+        match else_incoming with
+        | Some x -> [ x ]
+        | None -> []
+      in
+      match incoming with
+      | [] ->
+        let (_ : Llvm.llvalue) = Llvm.build_unreachable LL.builder in
+        unit_v
+      | incoming -> Llvm.build_phi incoming "phi_result" LL.builder)
   and helper ~tail = function
     | EComplex c -> helper_c ~tail c
     | ELet (_, Apat_var id, rhs, where_) ->
@@ -609,16 +682,25 @@ let generate_body st ~locals body =
            with_local locals id (i64 0) (fun () -> helper ~tail where_))
        | None ->
          let value = helper_c ~tail:false rhs in
-         with_local locals id value (fun () -> helper ~tail where_))
+         if block_terminated LL.builder
+         then value
+         else with_local locals id value (fun () -> helper ~tail where_))
     | ELet (_, (Apat_unit | Apat_any), rhs, where_) ->
-      let (_ : Llvm.llvalue) = helper_c ~tail:false rhs in
-      helper ~tail where_
+      let value = helper_c ~tail:false rhs in
+      if block_terminated LL.builder then value else helper ~tail where_
     | ELet (_, Apat_const const, rhs, where_) ->
       let actual = helper_c ~tail:false rhs in
-      let expected = helper_a ~tail:false (AConst const) in
-      let eq = call_runtime "rukaml_equal" [ expected; actual ] in
-      let cond = LL.build_icmp Llvm.Icmp.Ne ~name:"patcond" eq unit_v in
-      if_then_else ~tail cond where_ (EComplex (CAtom (APrimitive ("match_failure", 0))))
+      if block_terminated LL.builder
+      then actual
+      else (
+        let expected = helper_a ~tail:false (AConst const) in
+        let eq = call_runtime "rukaml_equal" [ expected; actual ] in
+        let cond = LL.build_icmp Llvm.Icmp.Ne ~name:"patcond" eq unit_v in
+        if_then_else
+          ~tail
+          cond
+          where_
+          (EComplex (CAtom (APrimitive ("match_failure", 0)))))
   in
   helper ~tail:true body
 ;;
@@ -646,18 +728,21 @@ let emit_function ?store_to st ~symbol ~locals body =
     let (_ : Llvm.llvalue) = LL.build_call typ init [] in
     ());
   let result = generate_body st ~locals body in
-  (match store_to with
-   | Some slot -> ignore (LL.build_store result slot)
-   | None -> ());
-  let return_value =
-    match store_to with
-    | Some _ -> unit_const i64_typ
-    | None ->
-      (* The C runtime expects a raw exit code from [main]; the wrapper added in
+  if not (block_terminated LL.builder)
+  then (
+    (match store_to with
+     | Some slot -> ignore (LL.build_store result slot)
+     | None -> ());
+    let return_value =
+      match store_to with
+      | Some _ -> unit_const i64_typ
+      | None ->
+        (* The C runtime expects a raw exit code from [main]; the wrapper added in
          the entry-point step will untag instead. *)
-      if String.equal symbol "main" then LL.build_untag result else result
-  in
-  let (_ : Llvm.llvalue) = Llvm.build_ret return_value LL.builder in
+        if String.equal symbol "main" then LL.build_untag result else result
+    in
+    let (_ : Llvm.llvalue) = Llvm.build_ret return_value LL.builder in
+    ());
   match Llvm_analysis.verify_function fn with
   | true -> ()
   | false ->
@@ -681,19 +766,24 @@ let emit_global_match st ~symbol ~locals const body =
   let bb = Llvm.append_block st.context "entry" fn in
   Llvm.position_at_end bb LL.builder;
   let expected = generate_body st ~locals (EComplex (CAtom (AConst const))) in
-  let actual = generate_body st ~locals body in
-  let equal, equal_typ = top_exn st "rukaml_equal" in
-  let eq = LL.build_call equal_typ equal [ expected; actual ] in
-  let cond = LL.build_icmp ~name:"matchcond" Llvm.Icmp.Ne eq (unit_const i64_typ) in
-  let ok_bb = Llvm.append_block st.context (Llvm.value_name fn ^ "_ok") fn in
-  let fail_bb = Llvm.append_block st.context (Llvm.value_name fn ^ "_fail") fn in
-  let (_ : Llvm.llvalue) = Llvm.build_cond_br cond ok_bb fail_bb LL.builder in
-  Llvm.position_at_end fail_bb LL.builder;
-  let fail, fail_typ = top_exn st "rukaml_match_failure" in
-  let (_ : Llvm.llvalue) = LL.build_call fail_typ fail [ unit_const i64_typ ] in
-  let (_ : Llvm.llvalue) = Llvm.build_unreachable LL.builder in
-  Llvm.position_at_end ok_bb LL.builder;
-  let (_ : Llvm.llvalue) = Llvm.build_ret (unit_const i64_typ) LL.builder in
+  if not (block_terminated LL.builder)
+  then (
+    let actual = generate_body st ~locals body in
+    if not (block_terminated LL.builder)
+    then (
+      let equal, equal_typ = top_exn st "rukaml_equal" in
+      let eq = LL.build_call equal_typ equal [ expected; actual ] in
+      let cond = LL.build_icmp ~name:"matchcond" Llvm.Icmp.Ne eq (unit_const i64_typ) in
+      let ok_bb = Llvm.append_block st.context (Llvm.value_name fn ^ "_ok") fn in
+      let fail_bb = Llvm.append_block st.context (Llvm.value_name fn ^ "_fail") fn in
+      let (_ : Llvm.llvalue) = Llvm.build_cond_br cond ok_bb fail_bb LL.builder in
+      Llvm.position_at_end fail_bb LL.builder;
+      let fail, fail_typ = top_exn st "rukaml_match_failure" in
+      let (_ : Llvm.llvalue) = LL.build_call fail_typ fail [ unit_const i64_typ ] in
+      let (_ : Llvm.llvalue) = Llvm.build_unreachable LL.builder in
+      Llvm.position_at_end ok_bb LL.builder;
+      let (_ : Llvm.llvalue) = Llvm.build_ret (unit_const i64_typ) LL.builder in
+      ()));
   match Llvm_analysis.verify_function fn with
   | true -> ()
   | false ->
@@ -744,9 +834,7 @@ let emit_any_wrappers st =
          then params.(1 + i)
          else (
            let base = LL.build_inttoptr extra ptr_typ in
-           let elem =
-             LL.build_gep i64_typ base [ LL.const_int i64_typ (i - 5) ]
-           in
+           let elem = LL.build_gep i64_typ base [ LL.const_int i64_typ (i - 5) ] in
            LL.build_load i64_typ elem)
        in
        let arguments = List.init arity arg in

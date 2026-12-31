@@ -29,10 +29,10 @@ main:
 # this is main
   li a0, 0
   addi sp, sp, -144
-  sd zero, (sp) # loc for temp24
-  sd zero, 8(sp) # loc for temp23
-  sd zero, 16(sp) # loc for temp18
-  sd zero, 24(sp) # loc for temp17
+  sd zero, (sp) # loc for tag22
+  sd zero, 8(sp) # loc for tag17
+  sd zero, 16(sp) # loc for field14
+  sd zero, 24(sp) # loc for field11
   sd zero, 32(sp) # loc for temp8
   sd zero, 40(sp) # loc for temp7
   sd zero, 48(sp) # loc for temp6
@@ -138,7 +138,7 @@ main:
   ld t0, 48(sp)
   addi t0, t0, 0
   li t1, 0
-  beq t0, t1, lab_then_40
+  beq t0, t1, lab_then_38
   ld t0, 48(sp)
   addi a1, t0, 0
 # block_nth: from = 'temp8'
@@ -154,102 +154,102 @@ main:
   ld t0, 136(sp)
   addi t0, t0, 0
   li t1, 1
-  beq t0, t1, lab_then_42
+  beq t0, t1, lab_then_40
   ld a0, 136(sp)
   call rukaml_tag0
   sd a0, 16(sp) # got tag of 'x'
   ld t0, 16(sp)
   addi t0, t0, 0
   li t1, 0
-  beq t0, t1, lab_then_44
+  beq t0, t1, lab_then_42
   addi sp, sp, -16
   sd ra, (sp)
   li a0, 0
   call rukaml_match_failure
   ld ra, (sp)
   addi sp, sp, 16
-  beq zero, zero, lab_fin_45
-lab_then_44:
+  beq zero, zero, lab_fin_43
+lab_then_42:
   ld t0, 136(sp)
   addi a1, t0, 0
 # block_nth: from = 'x'
   li a0, 0
   call rukaml_field
-  sd a0, 24(sp)
-  ld t0, 24(sp)
+  sd a0, 40(sp)
+  ld t0, 40(sp)
   addi t0, t0, 0
   li t1, 0
-  beq t0, t1, lab_then_48
-  ld t0, 24(sp)
+  beq t0, t1, lab_then_46
+  ld t0, 40(sp)
   addi a1, t0, 0
-# block_nth: from = 'temp23'
+# block_nth: from = 'field11'
   li a0, 0
   call rukaml_field
   sd a0, 120(sp)
-  ld t0, 24(sp)
+  ld t0, 40(sp)
   addi a1, t0, 0
-# block_nth: from = 'temp23'
+# block_nth: from = 'field11'
   li a0, 1
   call rukaml_field
   sd a0, 112(sp)
   ld t0, 120(sp)
   addi t0, t0, 0
   li t1, 1
-  beq t0, t1, lab_then_50
+  beq t0, t1, lab_then_48
   ld a0, 120(sp)
   call rukaml_tag0
-  sd a0, 32(sp) # got tag of 'z'
-  ld t0, 32(sp)
+  sd a0, 24(sp) # got tag of 'z'
+  ld t0, 24(sp)
   addi t0, t0, 0
   li t1, 0
-  beq t0, t1, lab_then_52
+  beq t0, t1, lab_then_50
   addi sp, sp, -16
   sd ra, (sp)
   li a0, 0
   call rukaml_match_failure
   ld ra, (sp)
   addi sp, sp, 16
-  beq zero, zero, lab_fin_53
-lab_then_52:
+  beq zero, zero, lab_fin_51
+lab_then_50:
   ld t0, 120(sp)
   addi a1, t0, 0
 # block_nth: from = 'z'
   li a0, 0
   call rukaml_field
-  sd a0, 40(sp)
+  sd a0, 32(sp)
   li a0, 4
-  call rukaml_print_int
-  mv a0, zero
-lab_fin_53:
-  beq zero, zero, lab_fin_51
-lab_then_50:
-  li a0, 3
   call rukaml_print_int
   mv a0, zero
 lab_fin_51:
   beq zero, zero, lab_fin_49
 lab_then_48:
-  li a0, 2
+  li a0, 3
   call rukaml_print_int
   mv a0, zero
 lab_fin_49:
-lab_fin_45:
-  beq zero, zero, lab_fin_43
-lab_then_42:
-  li a0, 1
+  beq zero, zero, lab_fin_47
+lab_then_46:
+  li a0, 2
   call rukaml_print_int
   mv a0, zero
+lab_fin_47:
 lab_fin_43:
   beq zero, zero, lab_fin_41
 lab_then_40:
-  li a0, 0
+  li a0, 1
   call rukaml_print_int
   mv a0, zero
 lab_fin_41:
+  beq zero, zero, lab_fin_39
+lab_then_38:
+  li a0, 0
+  call rukaml_print_int
+  mv a0, zero
+lab_fin_39:
   ld s0, (sp)
   addi sp, sp, 16 # deallocate space for args
   ld ra, 128(sp)
-  addi sp, sp, 144 # Deallocate for Pad, RA and 16 locals variables temp24, temp23, temp18, temp17, temp8, temp7, temp6, temp5, temp4, temp3, temp2, temp1, zs, z, xs, x
+  addi sp, sp, 144 # Deallocate for Pad, RA and 16 locals variables tag22, tag17, field14, field11, temp8, temp7, temp6, temp5, temp4, temp3, temp2, temp1, zs, z, xs, x
 #  fin
   addi a0, x0, 0 # Use 0 return code
   addi a7, x0, 93 # Service command code 93 terminates

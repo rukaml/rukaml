@@ -164,13 +164,15 @@ let%expect_test "Check string literal is put to separate let" =
   [%expect
     {|
     let __lifted_let_4_is_keyword s =
-      let temp4 = (s = "true") in
-      (if temp4
+      (catch
+      let temp3 = (s = "true") in
+      (if temp3
       then 1
-      else let temp3 = (s = "false") in
-           (if temp3
+      else let temp4 = (s = "false") in
+           (if temp4
            then 1
-           else 0))
+           else exit 2))
+      with (2) 0)
     let main =
       0
     |}];

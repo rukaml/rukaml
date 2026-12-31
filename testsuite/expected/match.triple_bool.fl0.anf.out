@@ -1,0 +1,31 @@
+let foo x y z =
+  let temp1 = (x, y, z) in
+    (catch
+    let field3 = block_nth temp1 0 in
+    let field4 = block_nth temp1 1 in
+    let field5 = block_nth temp1 2 in
+    (catch
+    (catch
+    (if (field4 = 0)
+    then (if (field5 = 1)
+         then 1
+         else exit 3)
+    else exit 2)
+    with (2)
+    (if (field3 = 0)
+    then (if (field4 = 1)
+         then 2
+         else exit 3)
+    else exit 3))
+    with (3)
+    (if (field5 = 0)
+    then 3
+    else (if (field5 = 1)
+         then 4
+         else exit 1)))
+    with (1) match_failure 666 )
+let main =
+  let temp17 = printf "%d\n"  in
+  let temp20 = foo true false true in
+  let temp21 = temp17 temp20  in
+  0
