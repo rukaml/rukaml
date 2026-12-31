@@ -1105,7 +1105,7 @@ value rukaml_sprintf_impl(value fmt, va_list args) {
       break;
     }
     case 'c': {
-      VA_ARG(c, args, char);
+      VA_ARG(c, args, int);
       output_len++;
       argslen++;
       sprintf_insert_arg(&__args_start, &__args_fin, Val_int((rukaml_int_t)c));
@@ -1184,7 +1184,7 @@ value rukaml_sprintf_impl(value fmt, va_list args) {
       break;
     }
     case 'c': {
-      VA_ARG(c, args, char);
+      VA_ARG(c, args, int);
       ans[i] = c;
       i++;
       __args_start = (value)Field((value *)__args_start, 1);

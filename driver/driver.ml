@@ -225,7 +225,6 @@ module Target = struct
     ; out_path : string option
     ; cps : bool
     ; caa : bool
-    ; ppx : bool
     ; opt_passes : string list (** [--opt] passes, in flag order. *)
     ; profile_file : string (** [--profile-file] for [profile]/[specialize]. *)
     ; opt_dump : string option (** [--opt-dump] directory. *)
@@ -347,7 +346,6 @@ let () =
   let target = ref "" in
   let cps = ref false in
   let caa = ref false in
-  let ppx = ref true in
   let opt_passes = ref [] in
   let profile_file = ref "rukaml.prof" in
   let opt_dump = ref None in
@@ -381,7 +379,6 @@ let () =
       ; out_path = !out_path
       ; cps = !cps
       ; caa = !caa
-      ; ppx = !ppx
       ; opt_passes = List.rev !opt_passes
       ; profile_file = !profile_file
       ; opt_dump = !opt_dump

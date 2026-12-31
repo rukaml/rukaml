@@ -1612,7 +1612,7 @@ let codegen ?(wrap_main_into_start = true) anf file =
         List.map
           (function
             | _, [] -> assert false
-            | flg, [ h ] ->
+            | _flg, [ h ] ->
               (match h with
                | None, body ->
                  let fresh = ANF.gensym_id ~prefix:"eval" () in

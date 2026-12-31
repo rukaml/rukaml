@@ -298,7 +298,6 @@ void rukaml_gc_compact(uint64_t rsp) {
   assert(GC.ebp >= rsp);
   logGC("=== %s. EBP=0x%lX, RSP=0x%lX\n", __func__, GC.ebp, rsp);
   logGC("stack width = 0x%lX / 8\n", GC.ebp - rsp);
-  uint64_t cur = GC.ebp;
   uint64_t new_size = 0;
 
   logGC("begin stack walking\n");
@@ -455,7 +454,7 @@ typedef struct {
   void *code;
   int64_t argsc; // TODO(Kakadu): uint32_t or byte ???
   int64_t args_received;
-  void *args[0];
+  void *args[];
 } rukaml_closure;
 
 value copy_closure(value src) {
@@ -1000,7 +999,7 @@ void *rukaml_alloc_fprintf_closure(void *out_channel, void **fmt) {
     return rukaml_fprintf_wrap(out_channel, fmt);
   }
 
-  void *closure = rukaml_alloc_closure(rukaml_fprintf_wrap, 2 + arity);
+  void *closure = rukaml_alloc_closure((void *)(uintptr_t)rukaml_fprintf_wrap, 2 + arity);
 
   return rukaml_apply2(closure, out_channel, (value)fmt);
 }
@@ -1071,7 +1070,7 @@ void *rukaml_alloc_sprintf_closure(void **fmt) {
     return rukaml_sprintf_wrap(fmt);
   }
 
-  void *closure = rukaml_alloc_closure(rukaml_sprintf_wrap, 1 + arity);
+  void *closure = rukaml_alloc_closure((void *)(uintptr_t)rukaml_sprintf_wrap, 1 + arity);
 
   return rukaml_apply1(closure, (value)fmt);
 }
@@ -1098,9 +1097,11 @@ uint64_t rukaml_equal_struct(void **left, void **right) {
   return true;
 }
 
-uint64_t rukaml_trace_val(void *) {
+uint64_t rukaml_trace_val(void *v) {
+  (void)v;
   printf("%s not implemented\n", __func__);
   fflush(stdout);
+  return 0;
 }
 
 value rukaml_substring_sysv(value _str, value _from, value _len) {
