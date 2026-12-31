@@ -71,7 +71,7 @@ let simplify =
     | EFunction cases ->
       let first, rest = map_cases (fun (p, e) -> p, helper e) cases in
       efunction first rest
-    | ELetStar (pat, e, body) -> helper (eapp (evar "let_star") [ e; elam pat body ])
+    | ELetStar (pat, e, body) -> eletstar pat (helper e) (helper body)
   in
   helper
 ;;
@@ -172,7 +172,11 @@ let rec subst x ~by:v =
       elet ~isrec pat rhs' wher'
     | ELet (_, PConstruct _, _, _) | ELet (_, PConst _, _, _) ->
       failwith "not implemented 7"
-    | ELetStar (pat, e, body) -> helper (eapp (evar "let_star") [ e; elam pat body ])
+    | ELetStar (pat, e, body) ->
+      eletstar
+        pat
+        (helper e)
+        (if SS.mem x (vars_from_pattern pat) then body else helper body)
   and map_cases (first, rest) =
     let aux (patt, expr) =
       if SS.mem x (vars_from_pattern patt) then patt, expr else patt, helper expr
@@ -212,6 +216,7 @@ let used_var_names =
     | EFunction (first, rest) ->
       let aux acc (_, e) = helper acc e in
       List.fold_left aux acc (first :: rest)
+    | ELetStar (_, e, body) -> helper (helper acc e) body
   in
   fun expr -> helper SS.empty expr
 ;;
@@ -355,7 +360,9 @@ let helper_vb1 ?(standart_globals = standart_globals)
     match root_expr with
     | (EVar _ | EUnit | EConst _) as e -> return e
     | ELetStar (pat, e, body) ->
-      helper globals (eapp (evar "let_star") [ e; elam pat body ])
+      let* e = helper globals e in
+      let* body = helper (String_set.union (vars_from_pattern pat) globals) body in
+      return (eletstar pat e body)
     | EIf (e1, e2, e3) ->
       return eite <*> helper globals e1 <*> helper globals e2 <*> helper globals e3
     (* | EApp (ELam (PVar arg, (ELam (_, _) as body)), EVar y) when arg = y ->

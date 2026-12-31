@@ -890,23 +890,16 @@ let infer env table expr =
         let* letstar_scheme, _ = lookup_scheme_by_string "let*" env in
         let letstar_ident = Type_env.ident_of_string "let*" env in
         let* letstar_ty = instantiate ~level:!current_level letstar_scheme in
-        let letstar_ty = elim table letstar_ty in
-        let* m_ty, cont_ty =
-          match letstar_ty.typ_desc with
-          | Arrow (m, cont) -> return (m, cont)
-          | _ -> fail (`UnificationFailed (letstar_ty, tarrow int_typ int_typ))
-        in
-        let* a_ty, b_ty =
-          match (elim table cont_ty).typ_desc with
-          | Arrow (a, b) -> return (a, b)
-          | _ -> fail (`UnificationFailed (cont_ty, tarrow int_typ int_typ))
-        in
-        let* () = unify table e_ty m_ty in
         let* env1, pat, pat_ty = check_pat ~level:!current_level env table pat in
-        let* () = unify table pat_ty a_ty in
         let* body_ty, body = helper env1 state body in
-        let* () = unify table body_ty b_ty in
-        let trez = elim table b_ty in
+        (* The operator may take extra arguments after the continuation
+           (e.g. a state), so the result type is fresh rather than
+           identified with the body type. *)
+        let* result_ty = fresh_var ~level:!current_level in
+        let* () =
+          unify table letstar_ty (tarrow e_ty (tarrow (tarrow pat_ty body_ty) result_ty))
+        in
+        let trez = elim table result_ty in
         return (trez, TLetStar (letstar_ident, pat, e, body, trez))
       | EConstruct (name, args) ->
         let state = clean_state state in
