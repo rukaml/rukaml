@@ -360,6 +360,7 @@ let substitute ~where ident1 (rhs : c_expr) : expr =
     | AConst (PConst_bool false) -> AConst (PConst_int 0)
     | (APrimitive _ | AConst _ | AUnit) as i -> i
     | AArray is -> AArray (List.map helperi is)
+    | ALam (apat, e) -> ALam (apat, helper e)
     | AVar name when Ident.equal ident1 name ->
       (match rhs with
        | CAtom a -> a
@@ -368,9 +369,6 @@ let substitute ~where ident1 (rhs : c_expr) : expr =
          let _ = failwiths "not implemented %s %d" __FILE__ __LINE__ in
          AVar name)
     | AVar _ as i -> i
-    | i ->
-      Format.eprintf "%a\n%!" pp_a i;
-      failwiths "%s: unsupported case" __FUNCTION__
   in
   (* log "Substitute %a ~~> %a START" Ident.pp ident1 pp_c rhs; *)
   let ans = helper where in
@@ -776,6 +774,11 @@ let anf =
       EComplex (CAtom (ALam (Apat_unit, helper body k)))
     | TLam (pat, body, _) ->
       anf_pat pat ~kbefore:(fun name e -> elam name e) (fun _pat -> helper body k)
+    | TFunction ((case, cases), ty) ->
+      let x_ident = gensym_id ~prefix:"fn" () in
+      let scrutinee = Typedtree.TVar ("x", x_ident, Typedtree.User, ty) in
+      let body = on_matching helper scrutinee (case :: cases) k in
+      EComplex (CAtom (ALam (Apat_var x_ident, body)))
     | TLet (flag, Tpat_var name, _typ, TLam (Tpat_var vname, body, _), wher) ->
       ELet
         ( flag

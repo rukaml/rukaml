@@ -173,6 +173,18 @@ let pp_expr =
       if pars
       then fprintf ppf "(@[<v 2>%a@])" pp_match ()
       else fprintf ppf "@[<v 2>%a@]" pp_match ()
+    | TFunction ((case, cases), _) ->
+      let pp_function ppf () =
+        let pp_case ppf (patt, expr) =
+          fprintf ppf "| %a -> %a" pp_pattern patt expr_no expr
+        in
+        let pp_sep ppf () = fprintf ppf "@ " in
+        fprintf ppf "function@ ";
+        fprintf ppf "%a" (fun ppf -> pp_print_list ~pp_sep pp_case ppf) (case :: cases)
+      in
+      if pars
+      then fprintf ppf "(@[<v 2>%a@])" pp_function ()
+      else fprintf ppf "@[<v 2>%a@]" pp_function ()
     | TConstruct (ident, [], _ty) -> fprintf ppf "%s" ident.hum_name
     | TConstruct (ident, [ arg ], _ty) ->
       fprintf ppf (if pars then "(%s %a)" else "%s %a") ident.hum_name expr arg

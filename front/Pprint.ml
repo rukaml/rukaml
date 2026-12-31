@@ -243,6 +243,21 @@ let rec pp_expr ctx ppf = function
       pp_print_list ~pp_sep:(fun ppf () -> fprintf ppf "@ ") pp_case ppf (pe :: pes)
     in
     fprintf ppf fmt (pp_expr CtxMatchWith) e pp_cases ()
+  | EFunction (pe, pes) ->
+    let fmt : _ format =
+      match ctx with
+      | CtxAfterElse | CtxFree | CtxRightSideFun | CtxRightSideMatch ->
+        "@[<v 2>function@ %a@]"
+      | _ -> "(@[<v 2>function@ %a@])"
+    in
+    let pp_cases ppf () =
+      let pp_case ppf (p, e) =
+        fprintf ppf "@[| %a -> " (pp_pattern CtxLeftSideMatch) p;
+        fprintf ppf "%a@]" (pp_expr CtxRightSideMatch) e
+      in
+      pp_print_list ~pp_sep:(fun ppf () -> fprintf ppf "@ ") pp_case ppf (pe :: pes)
+    in
+    fprintf ppf fmt pp_cases ()
   | EConstruct ("[]", []) -> fprintf ppf "[]"
   | EConstruct ("::", [ head; tail ]) ->
     let rec aux acc = function
