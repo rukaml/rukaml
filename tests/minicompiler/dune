@@ -4,11 +4,11 @@
 
 (rule
  (target compiler.anf.ml)
- (deps compiler.ml)
+ (deps compiler.ml %{project_root}/prelude.ml)
  (mode
   (promote (until-clean)))
  (action
-  (run %{project_root}/driver/driver.exe %{deps} --target anf -o %{target})))
+  (run %{project_root}/driver/driver.exe --prelude %{project_root}/prelude.ml compiler.ml --target anf -o %{target})))
 
 (rule
  (target rukaml_stdlib.o)
@@ -32,19 +32,19 @@
 
 (rule
  (target compiler.s)
- (deps compiler.ml)
+ (deps compiler.ml %{project_root}/prelude.ml)
  (mode
   (promote (until-clean)))
  (action
-  (run %{project_root}/driver/driver.exe %{deps} --target rv64 -o %{target})))
+  (run %{project_root}/driver/driver.exe --prelude %{project_root}/prelude.ml compiler.ml --target rv64 -o %{target})))
 
 (rule
  (target compiler.rv32.s)
- (deps compiler.ml)
+ (deps compiler.ml %{project_root}/prelude.ml)
  (mode
   (promote (until-clean)))
  (action
-  (run %{project_root}/driver/driver.exe %{deps} --target rv32 -o %{target})))
+  (run %{project_root}/driver/driver.exe --prelude %{project_root}/prelude.ml compiler.ml --target rv32 -o %{target})))
 
 (rule
  (targets compiler.exe)
@@ -164,14 +164,16 @@
 
 (rule
  (target compiler.embox.s)
- (deps compiler.ml)
+ (deps compiler.ml %{project_root}/prelude.ml)
  (mode
   (promote (until-clean)))
  (action
   (progn
    (run
     %{project_root}/driver/driver.exe
-    %{deps}
+    --prelude
+    %{project_root}/prelude.ml
+    compiler.ml
     --rename-main
     true
     --target
