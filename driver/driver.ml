@@ -118,6 +118,24 @@ module Compiler = struct
            | Pstr_external _ -> acc)
         init
     in
+    let f = function
+      | Error _ as e -> fun _ -> e
+      | Ok (globals, acc) ->
+        (function
+          | Parsetree.Pstr_value (flg, vb, []) ->
+            let stru = CConv.value_binding ~standart_globals:globals flg vb in
+            let globals = collect_globals ~init:globals (List.map snd stru) in
+            Ok
+              ( globals
+              , List.append
+                  acc
+                  (List.map (fun (flg, vb) -> Parsetree.Pstr_value (flg, vb, [])) stru) )
+          | Pstr_value (flg, vb1, vbs) ->
+            (match CConv.value_bindings ~standart_globals:globals flg vb1 vbs with
+             | Error _ as e -> e
+             | Ok stru ->
+               let globals = collect_globals_in_stru ~init:globals stru in
+               Ok (globals, List.append acc stru))
           | Parsetree.Pstr_type _ as td -> Ok (globals, List.append acc [ td ])
           | Parsetree.Pstr_external _ as ext -> Ok (globals, List.append acc [ ext ]))
     in
