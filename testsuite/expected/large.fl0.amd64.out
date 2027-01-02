@@ -59,10 +59,9 @@ section .bss
               syscall
 section .text
 GLOBAL large_id74
-
 large_id74:
   push rbp
-  mov  rbp, rsp
+  mov rbp, rsp
   sub rsp, 16
   mov [rbp-8], rdi
   mov qword rdx, [rbp-8]
@@ -79,19 +78,18 @@ lab_then_9:
 lab_endif_10:
   add rsp, 16
   pop rbp
-  ret  ;;;; large_id74
+  ret ; large_id74
 section .text
 rukaml_init_global_immediates:
   push rbp
   mov rbp, rsp
   pop rbp
-  ret ;;; rukaml_init_global_immediates
+  ret ; rukaml_init_global_immediates
 section .text
 GLOBAL main
-
 main:
   push rbp
-  mov  rbp, rsp
+  mov rbp, rsp
   push rdi          ; save argc
   push rsi          ; save argv
   mov rdi, rbp      ; ebp  (for gc initialization)
@@ -105,7 +103,7 @@ main:
   mov rdi, 42
   call rukaml_print_int
   mov qword [rbp-16], 0
-  mov qword [rbp-8],  1
+  mov qword [rbp-8], 1
   mov qword rdx, [rbp-8]
   cmp rdx, 0
   je lab_then_11
@@ -123,7 +121,7 @@ lab_then_13:
   mov qword [rbp-32], 1
 lab_endif_14:
   sub rsp, 8*1 ; Computing args to call large_id74
-  mov qword r8, [rbp-32]  ; arg "temp6"
+  mov qword r8, [rbp-32] ; arg "temp6"
   mov [rsp], r8
   mov rdi, [rsp]
   add rsp, 8*1 ; End of computing fun args
@@ -131,4 +129,4 @@ lab_endif_14:
   mov rax, rax
   add rsp, 8*4 ; deallocate local variables temp6, temp5, temp8, temp4
   pop rbp
-  ret  ;;;; main
+  ret ; main

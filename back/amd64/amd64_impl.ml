@@ -44,25 +44,9 @@ let pp_space_list eta =
   Format.pp_print_list ~pp_sep:(fun ppf () -> Format.fprintf ppf " ") eta
 ;;
 
-let print_prologue ppf name =
-  printfn ppf "section .text";
-  if name = "main"
-  then (
-    printfn ppf "global _start";
-    printfn ppf "_start:")
-  else printfn ppf "_%s:" name;
-  (* printfn ppf "%s:" name; *)
-  printfn ppf "  push rbp";
-  printfn ppf "  mov  rbp, rsp";
-  (* movq dst, src *)
-  (* printfn ppf "  ;sub rsp, 24 ; given 24 is total size of local variables"; *)
-  fprintf ppf "%!"
-;;
-
-let print_epilogue ppf name =
-  printfn ppf "  pop rbp";
-  printfn ppf "  ret  ;;;; %s" name;
-  fprintf ppf "%!"
+let print_epilogue name =
+  emit pop (Reg rbp);
+  emit ret ~comm:name
 ;;
 
 module ANF = Compile_lib.ANF
@@ -190,25 +174,13 @@ module Addr_of_local = struct
     Hashtbl.clear args
   ;;
 
-  (* let pp_local_exn ppf name =
-    let offset = find_exn name in
-    (* 8 for 64 bit, 4 for 32bit *)
-    if offset > 0
-    then fprintf ppf "[rbp-%d*8]" offset
-    else fprintf ppf "[rbp+%d*8]" (-offset)
-  ;; *)
-
-  (* let pp_to_mach ppf (name : Ident.t) = *)
-  let pp_local_exn ppf (name : Ident.t) =
-    (* It may be only on stack *)
-    let reg =
-      match Hashtbl.find_opt args name with
-      | Some arg -> arg
-      | None ->
-        let offset = find_exn name in
-        make_rbp_offset (-offset)
-    in
-    pp_reg ppf reg
+  (* The [reg] a local lives in: an argument slot, or an [rbp]-relative
+     stack slot. Resolved at [emit] time, while [store]/[args] still
+     describe the current function. *)
+  let local_reg (name : Ident.t) : reg =
+    match Hashtbl.find_opt args name with
+    | Some arg -> arg
+    | None -> make_rbp_offset (-find_exn name)
   ;;
 
   let keys () =
@@ -446,24 +418,27 @@ module Mangling = struct
 end
 
 module Addr_of_var = struct
-  let pp_var_exn ppf ident =
-    match Addr_of_local.pp_local_exn ppf ident with
-    | () -> log "Found local variable %s" ident.hum_name
+  (* Resolve a variable to an [operand] at [emit] time: a local/argument
+     [reg], or a [rel] toplevel label. *)
+  let operand_exn ident =
+    match Addr_of_local.local_reg ident with
+    | r -> Reg r
     | exception Not_found ->
-      (match Toplevel.pp_toplevel_exn ppf ident with
-       | () -> log "Found global variable %s" ident.hum_name
-       | exception Not_found ->
-         failwiths "Can't find location of a variable %s" ident.hum_name)
+      (match Toplevel.find_opt ident with
+       | Some _ -> Rel (Format.asprintf "%a" Toplevel.pp_label_exn ident)
+       | None -> failwiths "Can't find location of a variable %s" ident.hum_name)
   ;;
 
   let is_defined (ident : Ident.t) = Addr_of_local.has_key ident || Toplevel.has_key ident
 end
 
-let pp_dest ppf = function
-  | DDiscard -> fprintf ppf "[rel rukaml_discard]"
-  | DReg s -> fprintf ppf "%s" s
-  | DStack_var name -> Addr_of_local.pp_local_exn ppf name
-  | DStatic_var name -> fprintf ppf "[rel %a]" Toplevel.pp_label_exn name
+let toplevel_label ident = Format.asprintf "%a" Toplevel.pp_label_exn ident
+
+let dest_operand = function
+  | DDiscard -> Rel "rukaml_discard"
+  | DReg s -> Reg (RU s)
+  | DStack_var name -> Reg (Addr_of_local.local_reg name)
+  | DStatic_var name -> Rel (toplevel_label name)
 ;;
 
 let is_tailcall = function
@@ -471,30 +446,30 @@ let is_tailcall = function
   | _ -> false
 ;;
 
-let deallocate_frame_for_tailcall ppf busy_by_locals =
+let deallocate_frame_for_tailcall busy_by_locals =
   let maybe_load_callee_saved_args () =
     if Hashtbl.length Addr_of_local.args > amount_args_in_regs
-    then printfn ppf "  mov r14, [rbp-%d]" (8 * amount_args_to_save)
+    then emit mov (Reg r14) (Reg (ROffset (rbp, -8 * amount_args_to_save)))
   in
   let stack_for_my_args =
     min amount_args_to_save (round_up_to_2 (Hashtbl.length Addr_of_local.args))
   in
-  printfn
-    ppf
-    "  add rsp, 8*%d ; %s"
-    busy_by_locals
-    "Deallocate function frame for tail call";
+  emit
+    ~comm:"Deallocate function frame for tail call"
+    add
+    (Reg rsp)
+    (Words busy_by_locals);
   maybe_load_callee_saved_args ();
-  printfn ppf "  add rsp, 8*%d ; Remove saved on stack args" stack_for_my_args
+  emit ~comm:"Remove saved on stack args" add (Reg rsp) (Words stack_for_my_args)
 ;;
 
-let emit_alloc_closure ppf ~fname ~argc =
-  printfn ppf "  mov rdi, %a" Toplevel.pp_label_exn fname;
-  printfn ppf "  mov rsi, %d" argc;
-  printfn ppf "  call rukaml_alloc_closure"
+let emit_alloc_closure ~fname ~argc =
+  emit mov (Reg rdi) (Addr (toplevel_label fname));
+  emit mov (Reg rsi) (Imm argc);
+  emit call "rukaml_alloc_closure"
 ;;
 
-let allocate_locals ppf input_anf : (now:unit -> unit) * int =
+let allocate_locals input_anf : (now:unit -> unit) * int =
   let names = ref [] in
   let rec helper = function
     | ANF.EComplex c -> helper_c c
@@ -519,17 +494,22 @@ let allocate_locals ppf input_anf : (now:unit -> unit) * int =
   (* If assertion fails it's like a number of locals with the same names *)
   let args_repr = Ident.concat_str !names in
   if count > 0
-  then printfn ppf "  sub rsp, 8*%d ; allocate for local variables %s" count args_repr;
+  then
+    emit
+      ~comm:(Printf.sprintf "allocate for local variables %s" args_repr)
+      sub
+      (Reg rsp)
+      (Words count);
   let deallocate_padding =
     if count mod 2 = 1
     then (
       is_has_padding := true;
       let pad_name = Ident.of_string @@ Printf.sprintf "__pad%d" (gensym ()) in
-      printfn ppf "  sub rsp, 8 ; allocate padding for locals";
+      emit ~comm:"allocate padding for locals" sub (Reg rsp) (Imm 8);
       Addr_of_local.extend pad_name;
       fun () ->
         Addr_of_local.remove_local pad_name;
-        printfn ppf "  add rsp, 8 ; deallocate padding for locals")
+        emit ~comm:"deallocate padding for locals" add (Reg rsp) (Imm 8))
     else fun () -> ()
   in
   let deallocate =
@@ -538,7 +518,11 @@ let allocate_locals ppf input_anf : (now:unit -> unit) * int =
       fun ~now ->
         let () = now in
         deallocate_padding ();
-        printfn ppf "  add rsp, 8*%d ; deallocate local variables %s" count args_repr;
+        emit
+          ~comm:(Printf.sprintf "deallocate local variables %s" args_repr)
+          add
+          (Reg rsp)
+          (Words count);
         !names |> List.iter Addr_of_local.remove_local)
     else
       fun ~now ->
@@ -558,31 +542,26 @@ let rec generate_body ppf body =
   let is_toplevel = Toplevel.is_toplevel in
   let open Frontend.Parsetree in
   let open Compile_lib in
-  let dealloc_locals, locals_stack = allocate_locals ppf body in
+  let dealloc_locals, locals_stack = allocate_locals body in
   let compute_args_for_call ?f ?(put_from = 0) args =
-    (* log "XXX %s: [ %a ]" __FUNCTION__
-       (Format.pp_print_list
-          ~pp_sep:(fun ppf () -> fprintf ppf ", ")
-          Compile_lib.ANF.pp_a)
-       args; *)
     let count = List.length args in
     let args_temp_storage : (reg * int) list ref = ref [] in
     let save_in_temp reg i =
       let temp_place = ROffset (rsp, 8 * List.length !args_temp_storage) in
       args_temp_storage := (temp_place, i + put_from) :: !args_temp_storage;
-      printfn ppf "  mov %a, %a" pp_reg temp_place pp_reg reg
+      emit mov (Reg temp_place) (Reg reg)
     in
     let maybe_alloc_extra_args_space args =
       if args <= amount_args_in_regs
       then ()
       else (
         let extra = args - amount_args_in_regs in
-        printfn ppf "  mov rdi, %d; Allocate space for extra args" extra;
-        printfn ppf "  call rukaml_alloc_extra_args";
-        printfn ppf "  mov r9, rax")
+        emit ~comm:"Allocate space for extra args" mov (Reg rdi) (Imm extra);
+        emit call "rukaml_alloc_extra_args";
+        emit mov (Reg r9) (Reg rax))
     in
     let pp_access ?(doc = "") v i =
-      printfn ppf "  mov %a, %d; %s" pp_reg r12 v doc;
+      emit ~comm:doc mov (Reg r12) (Imm v);
       save_in_temp r12 i
     in
     let on_arg i arg =
@@ -595,54 +574,52 @@ let rec generate_body ppf body =
         (* notice: strings representation differs from adt/array/tuple, so rukaml_emit_alloc_block is not used here *)
         let payload_words_n = (String.length s + 7) / 8 in
         (* +1 to store String.length s in the last word *)
-        printfn ppf "  mov rdi, %d ; size of block for string" (payload_words_n + 1);
-        printfn ppf "  mov rsi, 252 ; string tag";
-        printfn ppf "  call rukaml_alloc_block";
+        emit ~comm:"size of block for string" mov (Reg rdi) (Imm (payload_words_n + 1));
+        emit ~comm:"string tag" mov (Reg rsi) (Imm 252);
+        emit call "rukaml_alloc_block";
         List.iteri
-          (fun i ch -> printfn ppf "  mov qword [rax+%d], %d" i (Char.code ch))
+          (fun i ch -> emit movq (Reg (ROffset (rax, i))) (Imm (Char.code ch)))
           (Base.String.to_list s);
-        printfn ppf "  mov qword [rax+8*%d], %d" payload_words_n (String.length s);
+        emit movq (Reg (ROffset (rax, 8 * payload_words_n))) (Imm (String.length s));
         save_in_temp rax i
       | AVar vname when is_toplevel vname ->
         (match Toplevel.find_exn vname with
          | { kind = Function { argc = 0 }; ident } ->
-           printfn ppf "  call %a" Ident.pp ident;
+           emit call ident.hum_name;
            save_in_temp rax i
          | { kind = Function { argc }; ident = fname } ->
            assert (argc > 0);
-           emit_alloc_closure ppf ~fname ~argc;
+           emit_alloc_closure ~fname ~argc;
            save_in_temp rax i
          | { kind = Immediate Constant; ident } ->
-           printfn ppf "  mov rax, [rel %a]" Toplevel.pp_label_exn ident;
+           emit mov (Reg rax) (Rel (toplevel_label ident));
            save_in_temp rax i
          | { kind = Main; _ } -> assert false
          | { kind = Alias _; _ } -> assert false
          | { kind = Immediate Eval; _ } -> assert false
          | { kind = Immediate Match; _ } -> assert false)
       | APrimitive ("stdin", 0) ->
-        printfn ppf "  call rukaml_stdin";
+        emit call "rukaml_stdin";
         save_in_temp rax i
       | APrimitive ("stdout", 0) ->
-        printfn ppf "  call rukaml_stdout";
+        emit call "rukaml_stdout";
         save_in_temp rax i
       | APrimitive ("stderr", 0) ->
-        printfn ppf "  call rukaml_stderr";
+        emit call "rukaml_stderr";
         save_in_temp rax i
       | APrimitive ("sys_argv", 0) ->
-        printfn ppf "  call rukaml_argv";
+        emit call "rukaml_argv";
         save_in_temp rax i
       | AVar vname ->
-        printfn
-          ppf
-          "  mov qword r8, %a  ; arg \"%a\""
-          Addr_of_var.pp_var_exn
-          vname
-          Ident.pp
-          vname;
+        emit
+          ~comm:(Format.asprintf "arg \"%a\"" Ident.pp vname)
+          movq
+          (Reg r8)
+          (Addr_of_var.operand_exn vname);
         save_in_temp r8 i
       | ALam _ -> failwith "Should it be representable in ANF?"
       | APrimitive ("print", (1 as argc)) ->
-        emit_alloc_closure ppf ~fname:(Ident.ident "rukaml_print_int_kaml" 0) ~argc;
+        emit_alloc_closure ~fname:(Ident.ident "rukaml_print_int_kaml" 0) ~argc;
         save_in_temp rax i
       | APrimitive _ -> assert false
       | AArray _ -> assert false
@@ -652,25 +629,26 @@ let rec generate_body ppf body =
       let to_place = Addr_of_local.put_arg_by_index i in
       if i >= amount_args_in_regs
       then (
-        printfn ppf "  mov %a, %a" pp_reg r11 pp_reg temp_place;
-        printfn ppf "  mov %a, %a" pp_reg to_place pp_reg r11)
-      else printfn ppf "  mov %a, %a" pp_reg to_place pp_reg temp_place
+        emit mov (Reg r11) (Reg temp_place);
+        emit mov (Reg to_place) (Reg r11))
+      else emit mov (Reg to_place) (Reg temp_place)
     in
     let fun_name = (Option.get f).Ident.hum_name in
-    printfn ppf "  sub rsp, 8*%d ; Computing args to call %s" count fun_name;
+    emit
+      ~comm:(Printf.sprintf "Computing args to call %s" fun_name)
+      sub
+      (Reg rsp)
+      (Words count);
     maybe_alloc_extra_args_space (put_from + count);
     ListLabels.iteri args ~f:on_arg;
     List.iter move_arg !args_temp_storage;
-    printfn ppf "  add rsp, 8*%d ; End of computing fun args" count
+    emit ~comm:"End of computing fun args" add (Reg rsp) (Words count)
   in
   let rec helper dest = function
     | Compile_lib.ANF.EComplex c -> helper_c dest c
     | ELet (_, Apat_var name, rhs, wher) ->
       assert (Addr_of_local.contains name);
       let rhs_dest = DStack_var name in
-      (* printfn ppf "    ;; calculate rhs and put into %a. offset = %d" pp_dest
-           dest
-           (Addr_of_local.find_exn name); *)
       helper_c rhs_dest rhs;
       helper dest wher
     | ELet (_, (Apat_any | Apat_unit), rhs, wher) ->
@@ -681,22 +659,22 @@ let rec generate_body ppf body =
       let scrut = Ident.of_string (gen_name ~prefix:"scrut" ()) in
       Addr_of_local.extend pad;
       Addr_of_local.extend scrut;
-      printfn ppf "  sub rsp, 16";
+      emit sub (Reg rsp) (Imm 16);
       helper_c (DStack_var scrut) rhs;
       helper_a (DReg "rdi") (ANF.AConst lhs);
-      printfn ppf "  mov qword rsi, %a" Addr_of_local.pp_local_exn scrut;
+      emit movq (Reg rsi) (Reg (Addr_of_local.local_reg scrut));
       Addr_of_local.remove_local scrut;
       Addr_of_local.remove_local pad;
-      printfn ppf "  add rsp, 16";
-      printfn ppf "  call rukaml_equal_struct";
-      printfn ppf "  cmp rax, 1";
+      emit add (Reg rsp) (Imm 16);
+      emit call "rukaml_equal_struct";
+      emit cmp (Reg rax) (Imm 1);
       let fail_lab = Printf.sprintf "lab_fail_%d" (gensym ()) in
       let cont_lab = Printf.sprintf "lab_cont_%d" (gensym ()) in
-      printfn ppf "  jne %s" fail_lab;
-      printfn ppf "  jmp %s" cont_lab;
-      printfn ppf "%s:" fail_lab;
-      printfn ppf "  call rukaml_match_failure";
-      printfn ppf "%s:" cont_lab;
+      emit jne fail_lab;
+      emit jmp cont_lab;
+      emit label fail_lab;
+      emit call "rukaml_match_failure";
+      emit label cont_lab;
       helper dest wher
   and helper_c (dest : dest) = function
     | CIte (CAtom (AConst (Frontend.Parsetree.PConst_bool true)), bth, _bel) ->
@@ -716,62 +694,62 @@ let rec generate_body ppf body =
         ( CApp (APrimitive ("=", 2), AVar v, [ AConst (Frontend.Parsetree.PConst_int l) ])
         , bth
         , bel ) ->
-      printfn ppf "  mov qword r11, %d" l;
-      printfn ppf "  mov qword r12, %a" Addr_of_var.pp_var_exn v;
-      printfn ppf "  cmp r11, r12";
+      emit movq (Reg r11) (Imm l);
+      emit movq (Reg r12) (Addr_of_var.operand_exn v);
+      emit cmp (Reg r11) (Reg r12);
       let eq_lab = Printf.sprintf "lab_%d" (gensym ()) in
       let exit_lab = Printf.sprintf "lab_%d" (gensym ()) in
-      printfn ppf "  jne %s" eq_lab;
+      emit jne eq_lab;
       helper dest bth;
-      printfn ppf "  jmp %s" exit_lab;
-      printfn ppf "%s:" eq_lab;
+      emit jmp exit_lab;
+      emit label eq_lab;
       helper dest bel;
-      printfn ppf "  jmp %s" exit_lab;
-      printfn ppf "%s:" exit_lab
+      emit jmp exit_lab;
+      emit label exit_lab
     | CIte (CAtom (AVar econd), bth, bel) when Addr_of_var.is_defined econd ->
-      printfn ppf "  mov qword rdx, %a" Addr_of_var.pp_var_exn econd;
-      printfn ppf "  cmp rdx, 0";
+      emit movq (Reg rdx) (Addr_of_var.operand_exn econd);
+      emit cmp (Reg rdx) (Imm 0);
       let el_lab = Printf.sprintf "lab_then_%d" (gensym ()) in
       let fin_lab = Printf.sprintf "lab_endif_%d" (gensym ()) in
-      printfn ppf "  je %s" el_lab;
+      emit je el_lab;
       helper dest bth;
-      printfn ppf "  jmp %s" fin_lab;
-      printfn ppf "%s:" el_lab;
+      emit jmp fin_lab;
+      emit label el_lab;
       helper dest bel;
-      printfn ppf "%s:" fin_lab
+      emit label fin_lab
     | CApp (APrimitive ("exit", 1), AVar arg, []) ->
-      printfn ppf "  mov rdi, %a" Addr_of_var.pp_var_exn arg;
-      printfn ppf "  mov rax, 60 ; syscall exit";
-      printfn ppf "  syscall"
+      emit mov (Reg rdi) (Addr_of_var.operand_exn arg);
+      emit ~comm:"syscall exit" mov (Reg rax) (Imm 60);
+      emit syscall
     | CApp (APrimitive ("exit", 1), AConst (PConst_int n), []) ->
-      printfn ppf "  mov rdi, %d" n;
-      printfn ppf "  mov rax, 60 ; syscall exit";
-      printfn ppf "  syscall"
+      emit mov (Reg rdi) (Imm n);
+      emit ~comm:"syscall exit" mov (Reg rax) (Imm 60);
+      emit syscall
     | CApp (APrimitive ("print", 1), AVar arg, []) ->
-      printfn ppf "  mov rdi, %a" Addr_of_var.pp_var_exn arg;
-      printfn ppf "  call rukaml_print_int";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit mov (Reg rdi) (Addr_of_var.operand_exn arg);
+      emit call "rukaml_print_int";
+      emit mov (dest_operand dest) (Reg rax)
     | CApp (APrimitive ("block_tag", 1), obj, []) ->
       helper_a (DReg "rdi") obj;
-      printfn ppf "  call rukaml_block_tag";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit call "rukaml_block_tag";
+      emit mov (dest_operand dest) (Reg rax)
     | CApp (APrimitive ("block_size", 1), obj, []) ->
       helper_a (DReg "rdi") obj;
-      printfn ppf "  call rukaml_block_size";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit call "rukaml_block_size";
+      emit mov (dest_operand dest) (Reg rax)
     | CApp (APrimitive ("field", 2), AConst (PConst_int n), [ obj ])
     | CApp (APrimitive ("block_nth", 2), obj, [ AConst (PConst_int n) ]) ->
       helper_a (DReg "rdi") obj;
-      printfn ppf "  mov rsi, %d" n;
-      printfn ppf "  call rukaml_block_nth";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit mov (Reg rsi) (Imm n);
+      emit call "rukaml_block_nth";
+      emit mov (dest_operand dest) (Reg rax)
     | CApp (APrimitive ("field", 2), AVar v, [ obj ])
     | CApp (APrimitive ("block_nth", 2), obj, [ AVar v ])
       when Addr_of_var.is_defined v ->
       helper_a (DReg "di") obj;
-      printfn ppf "  mov rsi, %a" Addr_of_var.pp_var_exn v;
-      printfn ppf "  call rukaml_block_nth";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit mov (Reg rsi) (Addr_of_var.operand_exn v);
+      emit call "rukaml_block_nth";
+      emit mov (dest_operand dest) (Reg rax)
     (* >>> TODO: get rid of it *)
     | CApp (APrimitive (("fprintf" as fname), (2 as argc)), arg1, []) ->
       emit_rukaml_applyN dest ~fname ~arg1 ~argc
@@ -816,10 +794,10 @@ let rec generate_body ppf body =
       helper_a (DReg "rdi") arg1;
       helper_a (DReg "rsi") arg2;
       helper_a (DReg "rdx") arg3;
-      printfn ppf "  call rukaml_substring_sysv";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit call "rukaml_substring_sysv";
+      emit mov (dest_operand dest) (Reg rax)
     | CApp (APrimitive ("array_set", 3), arg1, [ arg2; arg3 ]) ->
-      printfn ppf "  add rsp, -8*4";
+      emit add (Reg rsp) (Words (-4));
       let pad1 = Ident.of_string @@ gen_name ~prefix:"pad" () in
       let name1 = Ident.of_string @@ gen_name ~prefix:"arg1" () in
       let name2 = Ident.of_string @@ gen_name ~prefix:"arg2" () in
@@ -832,13 +810,13 @@ let rec generate_body ppf body =
       helper_a (DReg "rdi") arg1;
       helper_a (DReg "rsi") arg2;
       helper_a (DReg "rdx") arg3;
-      printfn ppf "  call rukaml_array_set";
+      emit call "rukaml_array_set";
       Addr_of_local.remove_local name3;
       Addr_of_local.remove_local name2;
       Addr_of_local.remove_local name1;
       Addr_of_local.remove_local pad1;
-      printfn ppf "  add rsp, 8*4";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit add (Reg rsp) (Words 4);
+      emit mov (dest_operand dest) (Reg rax)
     | CApp (APrimitive (("array_get" as fname), 2), arg1, [ arg2 ]) ->
       emit_rukaml_apply2 dest ~fname ~arg1 ~arg2
     | CApp (APrimitive (("array_len" as fname), 1), arg, []) ->
@@ -846,80 +824,78 @@ let rec generate_body ppf body =
     | CApp (APrimitive ("char_code", 1), arg1, []) ->
       (match arg1 with
        | AVar v when Addr_of_var.is_defined v ->
-         printfn ppf "  mov r11, %a" Addr_of_var.pp_var_exn v;
-         printfn ppf "  mov %a, r11" pp_dest dest
-       | AConst (PConst_char c) ->
-         printfn ppf "  mov qword %a, %d" pp_dest dest (Char.code c)
+         emit mov (Reg r11) (Addr_of_var.operand_exn v);
+         emit mov (dest_operand dest) (Reg r11)
+       | AConst (PConst_char c) -> emit movq (dest_operand dest) (Imm (Char.code c))
        | _ -> failwith "Should not happen")
     | CApp (APrimitive ("=", 2), AConst (PConst_int l), [ AConst (PConst_int r) ]) ->
       if l = r
-      then printfn ppf "  mov qword %a, 1" pp_dest dest
-      else printfn ppf "  mov qword %a, 0" pp_dest dest
+      then emit movq (dest_operand dest) (Imm 1)
+      else emit movq (dest_operand dest) (Imm 0)
     | CApp (APrimitive ("=", 2), AConst (PConst_int n), [ AVar vname ])
     | CApp (APrimitive ("=", 2), AVar vname, [ AConst (PConst_int n) ]) ->
-      printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn vname;
-      printfn ppf "  mov qword r12, %d" n;
-      printfn ppf "  cmp r11, r12";
+      emit movq (Reg r11) (Addr_of_var.operand_exn vname);
+      emit movq (Reg r12) (Imm n);
+      emit cmp (Reg r11) (Reg r12);
       let eq_lab = Printf.sprintf "lab_%d" (gensym ()) in
       let exit_lab = Printf.sprintf "lab_%d" (gensym ()) in
-      printfn ppf "  je %s" eq_lab;
-      (* TODO: user Addr_of_local.pp_local_exn *)
-      printfn ppf "  mov qword %a, 0" pp_dest dest;
-      printfn ppf "  jmp %s" exit_lab;
-      printfn ppf "%s:" eq_lab;
-      printfn ppf "  mov qword %a, 1" pp_dest dest;
-      printfn ppf "  jmp %s" exit_lab;
-      printfn ppf "%s:" exit_lab
+      emit je eq_lab;
+      emit movq (dest_operand dest) (Imm 0);
+      emit jmp exit_lab;
+      emit label eq_lab;
+      emit movq (dest_operand dest) (Imm 1);
+      emit jmp exit_lab;
+      emit label exit_lab
     | CApp (APrimitive ("=", 2), AVar v1, [ AVar v2 ])
       when Addr_of_var.(is_defined v1 && is_defined v2) ->
-      printfn ppf "  mov qword rdi, %a" Addr_of_var.pp_var_exn v1;
-      printfn ppf "  mov qword rsi, %a" Addr_of_var.pp_var_exn v2;
-      printfn ppf "  call rukaml_equal_struct";
-      printfn ppf "  mov qword %a, rax" pp_dest dest
+      emit movq (Reg rdi) (Addr_of_var.operand_exn v1);
+      emit movq (Reg rsi) (Addr_of_var.operand_exn v2);
+      emit call "rukaml_equal_struct";
+      emit movq (dest_operand dest) (Reg rax)
     | CApp (APrimitive ("=", 2), AVar var, [ obj ]) when Addr_of_var.is_defined var ->
       helper_a (DReg "rdi") obj;
-      printfn ppf "  mov qword rsi, %a" Addr_of_var.pp_var_exn var;
-      printfn ppf "  call rukaml_equal_struct";
-      printfn ppf "  mov qword %a, rax" pp_dest dest
+      emit movq (Reg rsi) (Addr_of_var.operand_exn var);
+      emit call "rukaml_equal_struct";
+      emit movq (dest_operand dest) (Reg rax)
     | CApp (APrimitive ("=", 2), obj, [ AVar var ]) when Addr_of_var.is_defined var ->
       helper_a (DReg "rdi") obj;
-      printfn ppf "  mov qword rsi, %a" Addr_of_var.pp_var_exn var;
-      printfn ppf "  call rukaml_equal_struct";
-      printfn ppf "  mov qword %a, rax" pp_dest dest
+      emit movq (Reg rsi) (Addr_of_var.operand_exn var);
+      emit call "rukaml_equal_struct";
+      emit movq (dest_operand dest) (Reg rax)
     | CApp (APrimitive ("=", 2), a1, [ a2 ]) ->
       helper_a (DReg "rdi") a1;
       let name1 = Ident.of_string @@ gen_name ~prefix:"pad" () in
       let name2 = Ident.of_string @@ gen_name ~prefix:"arg1" () in
       Addr_of_local.extend name1;
       Addr_of_local.extend name2;
-      printfn ppf "  add rsp, -8*2";
-      printfn ppf "  mov qword [rsp], rdi";
+      emit add (Reg rsp) (Words (-2));
+      emit movq (Reg (ROffset (rsp, 0))) (Reg rdi);
       helper_a (DReg "rsi") a2;
-      printfn ppf "  mov qword rdi, [rsp]";
-      printfn ppf "  add rsp, 8*2";
+      emit movq (Reg rdi) (Reg (ROffset (rsp, 0)));
+      emit add (Reg rsp) (Words 2);
       Addr_of_local.remove_local name2;
       Addr_of_local.remove_local name1;
-      printfn ppf "  call rukaml_equal_struct";
-      printfn ppf "  mov qword %a, rax" pp_dest dest
+      emit call "rukaml_equal_struct";
+      emit movq (dest_operand dest) (Reg rax)
     | CApp (APrimitive ("+", 2), AVar vname, [ AConst (PConst_int n) ])
     | CApp (APrimitive ("+", 2), AConst (PConst_int n), [ AVar vname ]) ->
-      printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn vname;
-      if n = 1 then printfn ppf "  inc r11" else printfn ppf "  add r11, %d" n;
-      printfn ppf "  mov qword %a, r11" pp_dest dest
+      emit movq (Reg r11) (Addr_of_var.operand_exn vname);
+      if n = 1 then emit inc (Reg r11) else emit add (Reg r11) (Imm n);
+      emit movq (dest_operand dest) (Reg r11)
     | CApp (APrimitive ("*", 2), AVar vname, [ AConst (PConst_int n) ])
     | CApp (APrimitive ("*", 2), AConst (PConst_int n), [ AVar vname ]) ->
-      printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn vname;
-      printfn ppf "  imul r11, %d" n;
-      printfn ppf "  mov qword %a, r11" pp_dest dest
+      emit movq (Reg r11) (Addr_of_var.operand_exn vname);
+      emit imul (Reg r11) (Imm n);
+      emit movq (dest_operand dest) (Reg r11)
     | CApp (APrimitive ("-", 2), AVar vname, [ AConst (PConst_int n) ]) ->
-      printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn vname;
-      if n = 1 then printfn ppf "  dec r11" else printfn ppf "  sub r11, %d" n;
-      printfn ppf "  mov qword %a, r11" pp_dest dest
+      emit movq (Reg r11) (Addr_of_var.operand_exn vname);
+      if n = 1 then emit dec (Reg r11) else emit sub (Reg r11) (Imm n);
+      emit movq (dest_operand dest) (Reg r11)
     | CApp (APrimitive ("-", 2), AConst (PConst_int n), [ AVar vname ]) ->
-      printfn ppf "  mov qword r11, %d" n;
-      printfn ppf "  mov qword r12, %a" Addr_of_var.pp_var_exn vname;
-      printfn ppf "  sub r11, r12";
-      printfn ppf "  mov qword %a, r11" pp_dest dest
+      emit movq (Reg r11) (Imm n);
+      emit movq (Reg r12) (Addr_of_var.operand_exn vname);
+      emit sub (Reg r11) (Reg r12);
+      emit movq (dest_operand dest) (Reg r11)
     (* TODO?: make folding optional here *)
     | CApp
         ( APrimitive ((("+" | "*" | "-") as op), 2)
@@ -932,7 +908,7 @@ let rec generate_body ppf body =
         | "-" -> n1 - n2
         | _ -> assert false
       in
-      printfn ppf "  mov qword %a, %d" pp_dest dest n
+      emit movq (dest_operand dest) (Imm n)
     (* TODO?: make folding optional here *)
     | CApp
         ( APrimitive ((("&&" | "||") as op), 2)
@@ -944,120 +920,114 @@ let rec generate_body ppf body =
         | "||" -> Bool.to_int (b1 || b2)
         | _ -> assert false
       in
-      printfn ppf "  mov qword %a, %d" pp_dest dest n
+      emit movq (dest_operand dest) (Imm n)
     | CApp (APrimitive ((("+" | "*" | "-" | "&&" | "||") as op), 2), AVar vl, [ AVar vr ])
       ->
-      printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn vl;
-      printfn ppf "  mov qword r12, %a" Addr_of_var.pp_var_exn vr;
-      printfn
-        ppf
-        "  %s r11, r12"
-        (match op with
-         | "+" -> "add"
-         | "*" -> "imul"
-         | "-" -> "sub"
-         | "&&" -> "and"
-         | "||" -> "or"
-         | _ -> assert false);
-      printfn ppf "  mov %a, r11" pp_dest dest
+      emit movq (Reg r11) (Addr_of_var.operand_exn vl);
+      emit movq (Reg r12) (Addr_of_var.operand_exn vr);
+      (match op with
+       | "+" -> emit add (Reg r11) (Reg r12)
+       | "*" -> emit imul (Reg r11) (Reg r12)
+       | "-" -> emit sub (Reg r11) (Reg r12)
+       | "&&" -> emit and_ (Reg r11) (Reg r12)
+       | "||" -> emit or_ (Reg r11) (Reg r12)
+       | _ -> assert false);
+      emit mov (dest_operand dest) (Reg r11)
     | CApp (APrimitive ((("<" | ">" | "<=" | ">=") as op), 2), l, [ r ]) ->
       (match l, r with
        | AConst (PConst_int n), AVar v ->
-         printfn ppf "  mov qword r11, %d" n;
-         printfn ppf "  mov qword r12, %a" Addr_of_var.pp_var_exn v
+         emit movq (Reg r11) (Imm n);
+         emit movq (Reg r12) (Addr_of_var.operand_exn v)
        | AVar v, AConst (PConst_int n) ->
-         printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn v;
-         printfn ppf "  mov qword r12, %d" n
+         emit movq (Reg r11) (Addr_of_var.operand_exn v);
+         emit movq (Reg r12) (Imm n)
        | AConst (PConst_char ch), AVar v ->
-         printfn ppf "  mov qword r11, %d" (Char.code ch);
-         printfn ppf "  mov qword r12, %a" Addr_of_var.pp_var_exn v
+         emit movq (Reg r11) (Imm (Char.code ch));
+         emit movq (Reg r12) (Addr_of_var.operand_exn v)
        | AVar v, AConst (PConst_char ch) ->
-         printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn v;
-         printfn ppf "  mov qword r12, %d" (Char.code ch)
+         emit movq (Reg r11) (Addr_of_var.operand_exn v);
+         emit movq (Reg r12) (Imm (Char.code ch))
        | AVar vl, AVar vr ->
-         printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn vl;
-         printfn ppf "  mov qword r12, %a" Addr_of_var.pp_var_exn vr
+         emit movq (Reg r11) (Addr_of_var.operand_exn vl);
+         emit movq (Reg r12) (Addr_of_var.operand_exn vr)
        (* TODO: it can be folded *)
        | AConst (PConst_int n1), AConst (PConst_int n2) ->
-         printfn ppf "  mov qword r11, %d" n1;
-         printfn ppf "  mov qword r12, %d" n2
+         emit movq (Reg r11) (Imm n1);
+         emit movq (Reg r12) (Imm n2)
        | AConst (PConst_char ch1), AConst (PConst_char ch2) ->
-         printfn ppf "  mov qword r11, %d" (Char.code ch1);
-         printfn ppf "  mov qword r12, %d" (Char.code ch2)
+         emit movq (Reg r11) (Imm (Char.code ch1));
+         emit movq (Reg r12) (Imm (Char.code ch2))
        | _ -> assert false);
-      printfn ppf "  cmp qword r11, r12";
-      printfn
-        ppf
-        (match op with
-         | "<" -> "  setl r11b"
-         | ">" -> "  setg r11b"
-         | "<=" -> "  setle r11b"
-         | ">=" -> "  setge r11b"
-         | _ -> assert false);
-      printfn ppf "  and r11, 1";
-      printfn ppf "  mov qword %a, r11" pp_dest dest
+      emit cmp (Reg r11) (Reg r12);
+      (match op with
+       | "<" -> emit setcc "l" (Reg r11b)
+       | ">" -> emit setcc "g" (Reg r11b)
+       | "<=" -> emit setcc "le" (Reg r11b)
+       | ">=" -> emit setcc "ge" (Reg r11b)
+       | _ -> assert false);
+      emit and_ (Reg r11) (Imm 1);
+      emit movq (dest_operand dest) (Reg r11)
     | CApp (APrimitive ("&&", 2), AVar v, [ AConst (PConst_bool true) ])
     | CApp (APrimitive ("&&", 2), AConst (PConst_bool true), [ AVar v ])
     | CApp (APrimitive ("||", 2), AVar v, [ AConst (PConst_bool false) ])
     | CApp (APrimitive ("||", 2), AConst (PConst_bool false), [ AVar v ]) ->
-      printfn ppf "  mov qword r11, %a" Addr_of_var.pp_var_exn v;
-      printfn ppf "  mov %a, r11" pp_dest dest
+      emit movq (Reg r11) (Addr_of_var.operand_exn v);
+      emit mov (dest_operand dest) (Reg r11)
     | CApp (APrimitive ("||", 2), AConst (PConst_bool true), [ _ ])
     | CApp (APrimitive ("||", 2), _, [ AConst (PConst_bool true) ]) ->
-      printfn ppf "  mov %a, 1" pp_dest dest
+      emit mov (dest_operand dest) (Imm 1)
     | CApp (APrimitive ("&&", 2), AConst (PConst_bool false), [ _ ])
     | CApp (APrimitive ("&&", 2), _, [ AConst (PConst_bool false) ]) ->
-      printfn ppf "  mov %a, 0" pp_dest dest
+      emit mov (dest_operand dest) (Imm 0)
     | CApp (AVar f, arg1, []) when Toplevel.is_toplevel_constant f ->
       (* f is closure *)
       helper_a (DReg "rdx") arg1;
-      printfn ppf "  mov rax, 0  ; no float arguments";
-      printfn ppf "  mov rdi, [rel %a]" Toplevel.pp_label_exn f;
-      printfn ppf "  mov rsi, 1 ; argc";
-      printfn ppf "  call rukaml_applyN";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit ~comm:"no float arguments" mov (Reg rax) (Imm 0);
+      emit mov (Reg rdi) (Rel (toplevel_label f));
+      emit ~comm:"argc" mov (Reg rsi) (Imm 1);
+      emit call "rukaml_applyN";
+      emit mov (dest_operand dest) (Reg rax)
     (* TODO: | CApp (AVar f, (AUnit as arg), []) *)
     | CApp (AVar f, (AConst _ as arg), [])
     | CApp (AVar f, (APrimitive _ as arg), [])
     | CApp (AVar f, (AVar _ as arg), [])
       when Addr_of_local.has_key f ->
       helper_a (DReg "rsi") arg;
-      printfn ppf "  mov rax, 0  ; no float arguments";
-      printfn ppf "  mov rdi, %a" Addr_of_local.pp_local_exn f;
+      emit ~comm:"no float arguments" mov (Reg rax) (Imm 0);
+      emit mov (Reg rdi) (Reg (Addr_of_local.local_reg f));
       if Opts.is_permitted TailCall && is_tailcall dest
       then (
-        deallocate_frame_for_tailcall ppf locals_stack;
-        printfn ppf "  pop rbp";
-        printfn ppf "  jmp rukaml_apply1")
+        deallocate_frame_for_tailcall locals_stack;
+        emit pop (Reg rbp);
+        emit jmp "rukaml_apply1")
       else (
-        printfn ppf "  call rukaml_apply1";
-        printfn ppf "  mov %a, rax" pp_dest dest)
+        emit call "rukaml_apply1";
+        emit mov (dest_operand dest) (Reg rax))
     | CApp (APrimitive ("print", 1), AConst (PConst_int n), []) ->
-      printfn ppf "  mov rdi, %d" n;
-      printfn ppf "  call rukaml_print_int";
-      printfn ppf "  mov qword %a, 0" pp_dest dest
+      emit mov (Reg rdi) (Imm n);
+      emit call "rukaml_print_int";
+      emit movq (dest_operand dest) (Imm 0)
     | CApp (APrimitive ("rukaml_input_all", 1), arg1, []) ->
       helper_a (DReg "rdi") arg1;
-      printfn ppf "  call rukaml_print_int";
-      printfn ppf "  mov qword %a, rax" pp_dest dest
+      emit call "rukaml_print_int";
+      emit movq (dest_operand dest) (Reg rax)
     | CApp (APrimitive ("trace_rukaml_val", 1), arg1, []) ->
       helper_a (DReg "rdi") arg1;
-      printfn ppf "  call rukaml_trace_val";
-      printfn ppf "  mov qword %a, rax" pp_dest dest
+      emit call "rukaml_trace_val";
+      emit movq (dest_operand dest) (Reg rax)
     | CApp (APrimitive ("gc_compact", 1), _, []) ->
-      printfn ppf "  mov rdi, rsp";
-      printfn ppf "  mov rsi, 0";
-      printfn ppf "  call rukaml_gc_compact"
+      emit mov (Reg rdi) (Reg rsp);
+      emit mov (Reg rsi) (Imm 0);
+      emit call "rukaml_gc_compact"
     | CApp (APrimitive ("gc_stats", 1), _, []) ->
-      printfn ppf "  mov rdi, 0";
-      printfn ppf "  mov rsi, 0";
-      printfn ppf "  call rukaml_gc_print_stats"
+      emit mov (Reg rdi) (Imm 0);
+      emit mov (Reg rsi) (Imm 0);
+      emit call "rukaml_gc_print_stats"
     | CApp (APrimitive ("closure_count", 1), _, []) ->
-      printfn ppf "  mov rdi, 0";
-      printfn ppf "  mov rsi, 0";
-      printfn ppf "  call rukaml_print_alloc_closure_count"
-    | CApp (APrimitive ("match_failure", _), _, []) ->
-      printfn ppf "  call rukaml_match_failure"
+      emit mov (Reg rdi) (Imm 0);
+      emit mov (Reg rsi) (Imm 0);
+      emit call "rukaml_print_alloc_closure_count"
+    | CApp (APrimitive ("match_failure", _), _, []) -> emit call "rukaml_match_failure"
     | CApp (AVar f, arg1, args) as _cexpr when Toplevel.is_toplevel_function f ->
       (* Callig a rukaml function uses custom calling convention.
            CDECL convention: all arguments on stack, LTR *)
@@ -1067,43 +1037,36 @@ let rec generate_body ppf body =
         | _ -> assert false
       in
       let formal_arity = 1 + List.length args in
-      (* printfn
-        ppf
-        "\t; expected_arity = %d\n\t; formal_arity = %d"
-        expected_arity
-        formal_arity; *)
-      (* printfn ppf "@[; calling @[%a@]@]" ANF.pp_c cexpr; *)
       if expected_arity = formal_arity
       then
         if Opts.is_permitted TailCall && is_tailcall dest
         then (
           compute_args_for_call ~f (arg1 :: args);
-          deallocate_frame_for_tailcall ppf locals_stack;
-          printfn ppf "  pop rbp";
-          printfn ppf "  jmp %a ; making tail call" Toplevel.pp_label_exn f)
+          deallocate_frame_for_tailcall locals_stack;
+          emit pop (Reg rbp);
+          emit ~comm:"making tail call" jmp (toplevel_label f))
         else (
           compute_args_for_call ~f (arg1 :: args);
-          printfn ppf "  call %a" Toplevel.pp_label_exn f;
-          printfn ppf "  mov %a, rax" pp_dest dest)
+          emit call (toplevel_label f);
+          emit mov (dest_operand dest) (Reg rax))
       else if formal_arity < expected_arity
       then (
-        printfn ppf "  mov rdi, %a" Toplevel.pp_label_exn f;
-        printfn ppf "  mov rsi, %d" expected_arity;
-        printfn
-          ppf
-          "  call rukaml_alloc_closure; unfull application (%d < %d)"
-          formal_arity
-          expected_arity;
-        printfn ppf "  sub rsp, 16; for save closure";
-        printfn ppf "  mov [rsp], rax";
+        emit mov (Reg rdi) (Addr (toplevel_label f));
+        emit mov (Reg rsi) (Imm expected_arity);
+        emit
+          ~comm:
+            (Printf.sprintf "unfull application (%d < %d)" formal_arity expected_arity)
+          call
+          "rukaml_alloc_closure";
+        emit ~comm:"for save closure" sub (Reg rsp) (Imm 16);
+        emit mov (Reg (ROffset (rsp, 0))) (Reg rax);
         compute_args_for_call ~f ~put_from:2 (arg1 :: args);
-        printfn ppf "  mov rdi, [rsp]; get closure back";
-        printfn ppf "  add rsp, 16";
-        printfn ppf "  mov rsi, %d" formal_arity;
-        printfn ppf "  mov al, 0";
-        printfn ppf "  call rukaml_applyN";
-        printfn ppf "  mov %a, rax" pp_dest dest
-        (* printfn ppf "  sub rsp, 8*2 ; deallocate closure value and padding" *))
+        emit ~comm:"get closure back" mov (Reg rdi) (Reg (ROffset (rsp, 0)));
+        emit add (Reg rsp) (Imm 16);
+        emit mov (Reg rsi) (Imm formal_arity);
+        emit mov (Reg al) (Imm 0);
+        emit call "rukaml_applyN";
+        emit mov (dest_operand dest) (Reg rax))
       else failwith "Arity mismatch: over application"
     | CAtom atom -> helper_a dest atom
     | CApp _ as anf ->
@@ -1112,67 +1075,60 @@ let rec generate_body ppf body =
       failwiths "Not implemented %d" __LINE__
     | CTuple (x1, x2, xs) ->
       emit_initialize_block dest ~fields:(x1 :: x2 :: xs) ~tag:0 ~name:"tuple"
-    | CConstruct (tag, []) -> printfn ppf "  mov qword %a, %d" pp_dest dest tag
+    | CConstruct (tag, []) -> emit movq (dest_operand dest) (Imm tag)
     | CConstruct (tag, fields) -> emit_initialize_block dest ~fields ~tag ~name:"adt"
     | rest ->
-      printfn ppf ";;; TODO %s %d" __FUNCTION__ __LINE__;
-      printfn ppf "; @[<h>%a@]" Compile_lib.ANF.pp_c rest;
       Format.eprintf "Unsupported: @[`%a`@]\n%!" ANF.pp_c rest;
       failwiths "Not implemented %d" __LINE__
   and helper_a (dest : dest) x =
     (* log "  %s: dest=`%a`, expr = %a" __FUNCTION__ pp_dest dest ANF.pp_a x; *)
     match x with
     | AConst (Frontend.Parsetree.PConst_bool true) ->
-      printfn ppf "  mov qword %a, 1" pp_dest dest
+      emit movq (dest_operand dest) (Imm 1)
     | AConst (Frontend.Parsetree.PConst_bool false) | AUnit ->
-      printfn ppf "  mov qword %a, 0" pp_dest dest
-    | AConst (Frontend.Parsetree.PConst_int n) ->
-      printfn ppf "  mov qword %a,  %d" pp_dest dest n
+      emit movq (dest_operand dest) (Imm 0)
+    | AConst (Frontend.Parsetree.PConst_int n) -> emit movq (dest_operand dest) (Imm n)
     | AConst (Frontend.Parsetree.PConst_char c) ->
-      printfn ppf "  mov qword %a,  %d" pp_dest dest (Char.code c)
+      emit movq (dest_operand dest) (Imm (Char.code c))
     | APrimitive ("print", 1) ->
-      emit_alloc_closure ppf ~fname:(Ident.ident "rukaml_print_int_kaml" 0) ~argc:1;
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit_alloc_closure ~fname:(Ident.ident "rukaml_print_int_kaml" 0) ~argc:1;
+      emit mov (dest_operand dest) (Reg rax)
     | APrimitive ("stdin", 0) ->
-      printfn ppf "  call rukaml_stdin";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit call "rukaml_stdin";
+      emit mov (dest_operand dest) (Reg rax)
     | APrimitive ("stdout", 0) ->
-      printfn ppf "  call rukaml_stdout";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit call "rukaml_stdout";
+      emit mov (dest_operand dest) (Reg rax)
     | APrimitive ("stderr", 0) ->
-      printfn ppf "  call rukaml_stderr";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit call "rukaml_stderr";
+      emit mov (dest_operand dest) (Reg rax)
     | APrimitive ("sys_argv", 0) ->
-      printfn ppf "  call rukaml_argv";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit call "rukaml_argv";
+      emit mov (dest_operand dest) (Reg rax)
     | AVar vname when Addr_of_local.has_key vname ->
-      printfn
-        ppf
-        "  mov qword rdx, %a ; access local var \"%a\" [1/2]"
-        Addr_of_local.pp_local_exn
-        vname
-        Ident.pp
-        vname;
-      printfn
-        ppf
-        "  mov qword %a, rdx  ; access local var \"%a\" [2/2]"
-        pp_dest
-        dest
-        Ident.pp
-        vname
+      emit
+        ~comm:(Format.asprintf "access local var \"%a\" [1/2]" Ident.pp vname)
+        movq
+        (Reg rdx)
+        (Reg (Addr_of_local.local_reg vname));
+      emit
+        ~comm:(Format.asprintf "access local var \"%a\" [2/2]" Ident.pp vname)
+        movq
+        (dest_operand dest)
+        (Reg rdx)
     | AVar vname when Toplevel.is_toplevel vname ->
       (match Toplevel.find_exn vname with
        | { kind = Function { argc = 0 }; ident } ->
          (* TODO: it's weird *)
-         printfn ppf "  call %a" Ident.pp ident;
-         printfn ppf "  mov %a, rax" pp_dest dest
+         emit call ident.hum_name;
+         emit mov (dest_operand dest) (Reg rax)
        | { kind = Function { argc }; ident = fname } ->
          assert (argc > 0);
-         emit_alloc_closure ppf ~fname ~argc;
-         printfn ppf "  mov %a, rax" pp_dest dest
+         emit_alloc_closure ~fname ~argc;
+         emit mov (dest_operand dest) (Reg rax)
        | { kind = Immediate Constant; ident } ->
-         printfn ppf "  mov rax, [rel %a]" Toplevel.pp_label_exn ident;
-         printfn ppf "  mov qword %a, rax" pp_dest dest
+         emit mov (Reg rax) (Rel (toplevel_label ident));
+         emit movq (dest_operand dest) (Reg rax)
        | { kind = Main; _ } -> assert false
        | { kind = Alias _; _ } -> assert false
        | { kind = Immediate Eval; _ } -> assert false
@@ -1182,14 +1138,14 @@ let rec generate_body ppf body =
       (* notice: DO NOT use emit_initialize_block here. strings representation differs *)
       let payload_words_n = (String.length s + 7) / 8 in
       (* +1 to store String.length s in the last word *)
-      printfn ppf "  mov rdi, %d ; size of block for string" (payload_words_n + 1);
-      printfn ppf "  mov rsi, 252 ; string tag";
-      printfn ppf "  call rukaml_alloc_block";
+      emit ~comm:"size of block for string" mov (Reg rdi) (Imm (payload_words_n + 1));
+      emit ~comm:"string tag" mov (Reg rsi) (Imm 252);
+      emit call "rukaml_alloc_block";
       List.iteri
-        (fun i ch -> printfn ppf "  mov qword [rax+%d], %d" i (Char.code ch))
+        (fun i ch -> emit movq (Reg (ROffset (rax, i))) (Imm (Char.code ch)))
         (Base.String.to_list s);
-      printfn ppf "  mov qword [rax+8*%d], %d" payload_words_n (String.length s);
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit movq (Reg (ROffset (rax, 8 * payload_words_n))) (Imm (String.length s));
+      emit mov (dest_operand dest) (Reg rax)
     | ALam (pat, body) ->
       let pats, body = ANF.group_abstractions body in
       let pats = pat :: pats in
@@ -1203,112 +1159,115 @@ let rec generate_body ppf body =
       in
       let lam_name = Ident.of_string (Printf.sprintf "__lam_%d" (gensym ())) in
       Toplevel.extend lam_name ~kind:(Function { argc });
+      (* The lambda is a separate function definition: flush the enclosing
+         body's queued instructions before printing its directives. *)
+      flush_queue ppf;
       printfn ppf "section .text";
       printfn ppf "GLOBAL %a" Toplevel.pp_label_exn lam_name;
-      printfn ppf "@[<h>%a:@]" Toplevel.pp_label_exn lam_name;
+      printfn ppf "%a:" Toplevel.pp_label_exn lam_name;
       ListLabels.iteri names ~f:(fun i name -> Addr_of_local.add_arg ~argc i name);
-      printfn ppf "  push rbp";
-      printfn ppf "  mov  rbp, rsp";
+      emit push (Reg rbp);
+      emit mov (Reg rbp) (Reg rsp);
       generate_body ppf body;
       Addr_of_local.remove_args names;
-      print_epilogue ppf (Format.asprintf "%a" Toplevel.pp_label_exn lam_name);
-      emit_alloc_closure ppf ~fname:lam_name ~argc;
-      printfn ppf "  mov %a, rax" pp_dest dest
+      print_epilogue (toplevel_label lam_name);
+      flush_queue ppf;
+      emit_alloc_closure ~fname:lam_name ~argc;
+      emit mov (dest_operand dest) (Reg rax)
     | APrimitive ("closure_count", (1 as argc)) ->
-      emit_alloc_closure
-        ppf
-        ~fname:(Ident.ident "rukaml_print_alloc_closure_count" 0)
-        ~argc;
-      printfn ppf "  mov %a, rax" pp_dest dest
-    | atom ->
-      printfn ppf ";;; TODO %s %d" __FUNCTION__ __LINE__;
-      failwiths "Unsupported: %a" ANF.pp_a atom
+      emit_alloc_closure ~fname:(Ident.ident "rukaml_print_alloc_closure_count" 0) ~argc;
+      emit mov (dest_operand dest) (Reg rax)
+    | atom -> failwiths "Unsupported: %a" ANF.pp_a atom
   and emit_initialize_block dest ~tag ~fields ~name =
-    printfn ppf "  mov rdi, %d ; %s size" (List.length fields) name;
-    printfn ppf "  mov rsi, %d ; %s tag" tag name;
-    printfn ppf "  call rukaml_alloc_block";
+    emit ~comm:(Printf.sprintf "%s size" name) mov (Reg rdi) (Imm (List.length fields));
+    emit ~comm:(Printf.sprintf "%s tag" name) mov (Reg rsi) (Imm tag);
+    emit call "rukaml_alloc_block";
     let name1 = Ident.of_string @@ gen_name ~prefix:"pad" () in
     let name2 = Ident.of_string @@ gen_name ~prefix:name () in
     Addr_of_local.extend name1;
     Addr_of_local.extend name2;
-    printfn ppf "  add rsp, -8*2 ; push %s" name;
-    printfn ppf "  mov qword [rsp], rax";
+    emit ~comm:(Printf.sprintf "push %s" name) add (Reg rsp) (Words (-2));
+    emit movq (Reg (ROffset (rsp, 0))) (Reg rax);
     List.iteri
       (fun i x ->
          helper_a (DReg "rsi") x;
-         printfn ppf "  mov qword rdi, [rsp] ; get %s" name;
-         printfn ppf "  mov qword [rdi+8*%d], rsi ; set field of %s" i name)
+         emit ~comm:(Printf.sprintf "get %s" name) movq (Reg rdi) (Reg (ROffset (rsp, 0)));
+         emit
+           ~comm:(Printf.sprintf "set field of %s" name)
+           movq
+           (Reg (ROffset (rdi, 8 * i)))
+           (Reg rsi))
       fields;
-    printfn ppf "  mov rax, [rsp]";
-    printfn ppf "  add rsp, 8*2 ; pop %s" name;
+    emit mov (Reg rax) (Reg (ROffset (rsp, 0)));
+    emit ~comm:(Printf.sprintf "pop %s" name) add (Reg rsp) (Words 2);
     Addr_of_local.remove_local name2;
     Addr_of_local.remove_local name1;
-    printfn ppf "  mov %a, rax" pp_dest dest
+    emit mov (dest_operand dest) (Reg rax)
   and emit_rukaml_apply1 dest ~fname ~arg =
     let fident = Ident.ident fname 0 in
     match arg with
     | ANF.AVar v when Addr_of_var.is_defined v ->
-      printfn ppf "  mov rdi, %a" Addr_of_var.pp_var_exn v;
-      printfn ppf "  call %a" Toplevel.pp_label_exn fident;
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit mov (Reg rdi) (Addr_of_var.operand_exn v);
+      emit call (toplevel_label fident);
+      emit mov (dest_operand dest) (Reg rax)
     | _ ->
       helper_a (DReg "rdi") arg;
-      printfn ppf "  call %a" Toplevel.pp_label_exn fident;
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit call (toplevel_label fident);
+      emit mov (dest_operand dest) (Reg rax)
   and emit_rukaml_apply2 dest ~fname ~arg1 ~arg2 =
     let fident = Ident.ident fname 0 in
     (match arg1, arg2 with
      | ANF.AVar v1, ANF.AVar v2 ->
-       printfn ppf "  mov rdi, %a" Addr_of_var.pp_var_exn v1;
-       printfn ppf "  mov rsi, %a" Addr_of_var.pp_var_exn v2
+       emit mov (Reg rdi) (Addr_of_var.operand_exn v1);
+       emit mov (Reg rsi) (Addr_of_var.operand_exn v2)
      | ANF.AVar v1, _ ->
        helper_a (DReg "rsi") arg2;
-       printfn ppf "  mov rdi, %a" Addr_of_var.pp_var_exn v1
+       emit mov (Reg rdi) (Addr_of_var.operand_exn v1)
      | _, ANF.AVar v2 ->
        helper_a (DReg "rdi") arg1;
-       printfn ppf "  mov rsi, %a" Addr_of_var.pp_var_exn v2
+       emit mov (Reg rsi) (Addr_of_var.operand_exn v2)
      | _ ->
        helper_a (DReg "rdi") arg1;
-       printfn ppf "  add rsp, -8*2";
-       printfn ppf "  mov qword [rsp], rdi";
+       emit add (Reg rsp) (Words (-2));
+       emit movq (Reg (ROffset (rsp, 0))) (Reg rdi);
        helper_a (DReg "rsi") arg2;
-       printfn ppf "  mov qword rdi, [rsp]";
-       printfn ppf "  add rsp, 8*2");
-    printfn ppf "  call %a" Toplevel.pp_label_exn fident;
-    printfn ppf "  mov %a, rax" pp_dest dest
+       emit movq (Reg rdi) (Reg (ROffset (rsp, 0)));
+       emit add (Reg rsp) (Words 2));
+    emit call (toplevel_label fident);
+    emit mov (dest_operand dest) (Reg rax)
   and emit_rukaml_applyN dest ~fname ~argc ~arg1 =
     let fident = Ident.ident fname 0 in
     assert (argc > 1);
     match arg1 with
     | ANF.AVar v when Addr_of_var.is_defined v ->
-      printfn ppf "  mov rdi, %a" Toplevel.pp_label_exn fident;
-      printfn ppf "  mov rsi, %d" argc;
-      printfn ppf "  call rukaml_alloc_closure";
-      printfn ppf "  mov rdi, rax";
-      printfn ppf "  mov rsi, 1";
-      printfn ppf "  mov rdx, %a" Addr_of_var.pp_var_exn v;
-      printfn ppf "  mov rax, 0";
-      printfn ppf "  call rukaml_applyN";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit mov (Reg rdi) (Addr (toplevel_label fident));
+      emit mov (Reg rsi) (Imm argc);
+      emit call "rukaml_alloc_closure";
+      emit mov (Reg rdi) (Reg rax);
+      emit mov (Reg rsi) (Imm 1);
+      emit mov (Reg rdx) (Addr_of_var.operand_exn v);
+      emit mov (Reg rax) (Imm 0);
+      emit call "rukaml_applyN";
+      emit mov (dest_operand dest) (Reg rax)
     | _ ->
-      printfn ppf "  mov rdi, %a" Toplevel.pp_label_exn fident;
-      printfn ppf "  mov rsi, %d" argc;
-      printfn ppf "  call rukaml_alloc_closure";
+      emit mov (Reg rdi) (Addr (toplevel_label fident));
+      emit mov (Reg rsi) (Imm argc);
+      emit call "rukaml_alloc_closure";
       let name1 = Ident.of_string @@ gen_name ~prefix:"pad" () in
       let name2 = Ident.of_string @@ gen_name ~prefix:"arg1" () in
       Addr_of_local.extend name1;
       Addr_of_local.extend name2;
-      printfn ppf "  add rsp, -8*2 ; closure";
-      printfn ppf "  mov [rsp], rax";
+      emit ~comm:"closure" add (Reg rsp) (Words (-2));
+      emit mov (Reg (ROffset (rsp, 0))) (Reg rax);
       helper_a (DReg "rdx") arg1;
-      printfn ppf "  mov rdi, [rsp]";
-      printfn ppf "  add rsp, 8*2 ; closure";
+      emit mov (Reg rdi) (Reg (ROffset (rsp, 0)));
+      emit ~comm:"closure" add (Reg rsp) (Words 2);
       Addr_of_local.remove_local name2;
       Addr_of_local.remove_local name1;
-      printfn ppf "  mov rsi, 1";
-      printfn ppf "  mov rax, 0";
-      printfn ppf "  call rukaml_applyN";
-      printfn ppf "  mov %a, rax" pp_dest dest
+      emit mov (Reg rsi) (Imm 1);
+      emit mov (Reg rax) (Imm 0);
+      emit call "rukaml_applyN";
+      emit mov (dest_operand dest) (Reg rax)
   in
   helper (DReg "rax") body;
   dealloc_locals ~now:()
@@ -1377,14 +1336,16 @@ let put_init_stdlib ppf =
 ;;
 
 let put_init_global_immediates ppf =
+  flush_queue ppf;
   printfn ppf "section .text";
   printfn ppf "rukaml_init_global_immediates:";
-  printfn ppf "  push rbp";
-  printfn ppf "  mov rbp, rsp";
+  emit push (Reg rbp);
+  emit mov (Reg rbp) (Reg rsp);
   Toplevel.iter_immediates (fun { ident; _ } ->
-    printfn ppf "  call init_%a" Toplevel.pp_label_exn ident);
-  printfn ppf "  pop rbp";
-  printfn ppf "  ret ;;; rukaml_init_global_immediates"
+    emit call (Printf.sprintf "init_%s" (toplevel_label ident)));
+  emit pop (Reg rbp);
+  emit ~comm:"rukaml_init_global_immediates" ret;
+  flush_queue ppf
 ;;
 
 (* TODO: may be it is useless and rax should be used for DDiscard *)
@@ -1395,66 +1356,63 @@ let put_discard ppf =
 
 (* let <name> = ... *)
 let emit_global_constant ppf ident expr =
+  flush_queue ppf;
   printfn ppf "section .bss";
   printfn ppf "  global %a" Toplevel.pp_label_exn ident;
   printfn ppf "  %a:    resq 1" Toplevel.pp_label_exn ident;
   printfn ppf "section .text";
   printfn ppf "init_%a:" Toplevel.pp_label_exn ident;
-  printfn ppf "  push rbp";
-  printfn ppf "  mov rbp, rsp";
+  emit push (Reg rbp);
+  emit mov (Reg rbp) (Reg rsp);
   generate_body ppf expr;
-  printfn ppf "  mov qword [rel %a], rax" Toplevel.pp_label_exn ident;
-  printfn ppf "  lea rdi, [rel %a]" Toplevel.pp_label_exn ident;
-  printfn ppf "  call add_gc_static_root";
-  printfn ppf "  pop rbp";
-  printfn ppf "  ret ;;; init_%a" Toplevel.pp_label_exn ident
+  emit movq (Rel (toplevel_label ident)) (Reg rax);
+  emit lea (Reg rdi) (Rel (toplevel_label ident));
+  emit call "add_gc_static_root";
+  emit pop (Reg rbp);
+  emit ~comm:(Printf.sprintf "init_%s" (toplevel_label ident)) ret;
+  flush_queue ppf
 ;;
 
 (* let () = ... or let _ = ... *)
 let emit_global_eval ppf ident expr =
+  flush_queue ppf;
   printfn ppf "section .text";
   printfn ppf "init_%a:" Toplevel.pp_label_exn ident;
-  printfn ppf "  push rbp";
-  printfn ppf "  mov rbp, rsp";
+  emit push (Reg rbp);
+  emit mov (Reg rbp) (Reg rsp);
   generate_body ppf expr;
-  printfn ppf "  mov qword %a, rax" pp_dest DDiscard;
-  printfn ppf "  pop rbp";
-  printfn ppf "  ret ;;; init_%a" Toplevel.pp_label_exn ident
+  emit movq (dest_operand DDiscard) (Reg rax);
+  emit pop (Reg rbp);
+  emit ~comm:(Printf.sprintf "init_%s" (toplevel_label ident)) ret;
+  flush_queue ppf
 ;;
 
 (* let <constant> = ... *)
 let emit_global_match ppf ident const expr =
+  flush_queue ppf;
   printfn ppf "section .text";
   printfn ppf "init_%a:" Toplevel.pp_label_exn ident;
-  printfn ppf "  push rbp";
-  printfn ppf "  mov rbp, rsp";
-  printfn ppf "  ; begin eval matching lhs";
+  emit push (Reg rbp);
+  emit mov (Reg rbp) (Reg rsp);
+  emit comment "begin eval matching lhs";
   (* result in rax *)
   generate_body ppf ANF.(EComplex (CAtom (AConst const)));
-  printfn ppf "  ; end eval matching rhs";
-  (*
-     TODO: for now some assert fails with this one
-  let name1 = Ident.of_string @@ gen_name ~prefix:"pad" () in
-  let name2 = Ident.of_string @@ gen_name ~prefix:"lhs" () in
-  Addr_of_local.extend name1;
-  Addr_of_local.extend name2; *)
-  printfn ppf "  add rsp, -8*2 ; matching lhs";
-  printfn ppf "  mov qword [rsp], rax";
-  printfn ppf "  ; begin eval matching rhs";
+  emit comment "end eval matching rhs";
+  emit ~comm:"matching lhs" add (Reg rsp) (Words (-2));
+  emit movq (Reg (ROffset (rsp, 0))) (Reg rax);
+  emit comment "begin eval matching rhs";
   (* result in rax *)
   generate_body ppf expr;
-  printfn ppf "  ; end eval matching rhs";
-  printfn ppf "  mov qword rdi, rax";
-  printfn ppf "  mov qword rsi, [rsp]";
-  printfn ppf "  call rukaml_equal_struct ; matching result";
-  printfn ppf "  cmp rax, 0";
-  (* TODO? : make call here *)
-  printfn ppf "  je rukaml_match_failure";
-  printfn ppf "  add rsp, 8*2 ; matching lhs";
-  (* Addr_of_local.remove_local name2;
-  Addr_of_local.remove_local name1; *)
-  printfn ppf "  pop rbp";
-  printfn ppf "  ret ;;; init_%a" Toplevel.pp_label_exn ident
+  emit comment "end eval matching rhs";
+  emit movq (Reg rdi) (Reg rax);
+  emit movq (Reg rsi) (Reg (ROffset (rsp, 0)));
+  emit ~comm:"matching result" call "rukaml_equal_struct";
+  emit cmp (Reg rax) (Imm 0);
+  emit je "rukaml_match_failure";
+  emit ~comm:"matching lhs" add (Reg rsp) (Words 2);
+  emit pop (Reg rbp);
+  emit ~comm:(Printf.sprintf "init_%s" (toplevel_label ident)) ret;
+  flush_queue ppf
 ;;
 
 let emit_global_function ppf name body =
@@ -1500,9 +1458,10 @@ let emit_global_function ppf name body =
     if Toplevel.is_main name
     then (* TODO: maybe immediates should not be here *)
       put_init_global_immediates ppf;
+    flush_queue ppf;
     printfn ppf "section .text";
     printfn ppf "GLOBAL %a" Toplevel.pp_label_exn name;
-    printfn ppf "@[<h>%a:@]" Toplevel.pp_label_exn name;
+    printfn ppf "%a:" Toplevel.pp_label_exn name;
     let pats, body = ANF.group_abstractions body in
     let argc = List.length pats in
     let names =
@@ -1512,8 +1471,8 @@ let emit_global_function ppf name body =
           | _ -> None)
         pats
     in
-    printfn ppf "  push rbp";
-    printfn ppf "  mov  rbp, rsp";
+    emit push (Reg rbp);
+    emit mov (Reg rbp) (Reg rsp);
     ListLabels.iteri names ~f:(fun i name -> Addr_of_local.add_arg ~argc i name);
     (* There is case when "let () = .., let f () = .." *)
     (* TODO: rewrite for make working next code:
@@ -1521,31 +1480,42 @@ let emit_global_function ppf name body =
     *)
     let to_save = get_regs_to_save (List.length names) in
     let to_save_with_pad = round_up_to_2 (List.length to_save) in
-    if to_save_with_pad <> 0 then printfn ppf "  sub rsp, %d" (8 * to_save_with_pad);
+    if to_save_with_pad <> 0 then emit sub (Reg rsp) (Imm (8 * to_save_with_pad));
     ListLabels.iteri to_save ~f:(fun i reg ->
-      if reg <> r9
-      then printfn ppf "  mov %a, %a" pp_reg (Addr_of_local.use_arg_by_index i) pp_reg reg);
+      if reg <> r9 then emit mov (Reg (Addr_of_local.use_arg_by_index i)) (Reg reg));
     if List.mem r9 to_save
     then (
-      printfn ppf "  mov [rbp-%d], r14" (8 * amount_args_to_save);
-      printfn ppf "  mov r14, r9");
+      emit mov (Reg (ROffset (rbp, -8 * amount_args_to_save))) (Reg r14);
+      emit mov (Reg r14) (Reg r9));
     if Toplevel.is_main name
     then (
       (* >>> TODO : move it to _start *)
-      printfn ppf "  push rdi          ; save argc";
-      printfn ppf "  push rsi          ; save argv";
-      printfn ppf "  mov rdi, rbp      ; ebp  (for gc initialization)";
-      printfn ppf "  mov rsi, [rsp+8]  ; argc (for Sys.argv initialization)";
-      printfn ppf "  mov rdx, [rsp]    ; argv (for Sys.argv initialization)";
-      printfn ppf "  call rukaml_initialize";
-      printfn ppf "  call rukaml_init_global_immediates";
-      printfn ppf "  pop rsi           ; pass argv to main";
-      printfn ppf "  pop rdi           ; pass argc to main" (* <<< *));
+      emit ~comm:"save argc" ~col:20 push (Reg rdi);
+      emit ~comm:"save argv" ~col:20 push (Reg rsi);
+      emit ~comm:"ebp  (for gc initialization)" ~col:20 mov (Reg rdi) (Reg rbp);
+      emit
+        ~comm:"argc (for Sys.argv initialization)"
+        ~col:20
+        mov
+        (Reg rsi)
+        (Reg (ROffset (rsp, 8)));
+      emit
+        ~comm:"argv (for Sys.argv initialization)"
+        ~col:20
+        mov
+        (Reg rdx)
+        (Reg (ROffset (rsp, 0)));
+      emit call "rukaml_initialize";
+      emit call "rukaml_init_global_immediates";
+      emit ~comm:"pass argv to main" ~col:20 pop (Reg rsi);
+      emit ~comm:"pass argc to main" ~col:20 pop (Reg rdi) (* <<< *));
     generate_body ppf body;
-    if List.mem r9 to_save then printfn ppf "  mov r14, [rbp-%d]" (8 * amount_args_to_save);
-    if to_save_with_pad <> 0 then printfn ppf "  add rsp, %d" (8 * to_save_with_pad);
+    if List.mem r9 to_save
+    then emit mov (Reg r14) (Reg (ROffset (rbp, -8 * amount_args_to_save)));
+    if to_save_with_pad <> 0 then emit add (Reg rsp) (Imm (8 * to_save_with_pad));
     Addr_of_local.remove_args names;
-    print_epilogue ppf (Format.asprintf "%a" Toplevel.pp_label_exn name))
+    print_epilogue (toplevel_label name);
+    flush_queue ppf)
   else assert false
 ;;
 

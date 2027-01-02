@@ -62,13 +62,12 @@ rukaml_init_global_immediates:
   push rbp
   mov rbp, rsp
   pop rbp
-  ret ;;; rukaml_init_global_immediates
+  ret ; rukaml_init_global_immediates
 section .text
 GLOBAL main
-
 main:
   push rbp
-  mov  rbp, rsp
+  mov rbp, rsp
   push rdi          ; save argc
   push rsi          ; save argv
   mov rdi, rbp      ; ebp  (for gc initialization)
@@ -84,15 +83,15 @@ main:
   call rukaml_alloc_block
   add rsp, -8*2 ; push array
   mov qword [rsp], rax
-  mov qword rsi,  1
+  mov qword rsi, 1
   mov qword rdi, [rsp] ; get array
-  mov qword [rdi+8*0], rsi ; set field of array
-  mov qword rsi,  2
+  mov qword [rdi], rsi ; set field of array
+  mov qword rsi, 2
   mov qword rdi, [rsp] ; get array
-  mov qword [rdi+8*1], rsi ; set field of array
-  mov qword rsi,  3
+  mov qword [rdi+8], rsi ; set field of array
+  mov qword rsi, 3
   mov qword rdi, [rsp] ; get array
-  mov qword [rdi+8*2], rsi ; set field of array
+  mov qword [rdi+16], rsi ; set field of array
   mov rax, [rsp]
   add rsp, 8*2 ; pop array
   mov [rbp-8], rax
@@ -104,4 +103,4 @@ main:
   mov rax, rax
   add rsp, 8*2 ; deallocate local variables temp2, temp1
   pop rbp
-  ret  ;;;; main
+  ret ; main
